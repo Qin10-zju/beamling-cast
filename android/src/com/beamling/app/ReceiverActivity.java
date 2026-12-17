@@ -463,14 +463,14 @@ public class ReceiverActivity extends Activity {
         qrCard.setBackground(qbg);
         int qp = Ui.dp(this, 18);
         qrCard.setPadding(qp, qp, qp, qp);
-        TextView qt = Ui.text(this, "手机扫码安装", 15.5f, Ui.TEXT, Ui.W_BOLD);
+        TextView qt = Ui.text(this, "扫码安装 / 投屏", 15.5f, Ui.TEXT, Ui.W_BOLD);
         qt.setGravity(Gravity.CENTER);
         qrCard.addView(qt);
         qrView = new QrView(this);
         LinearLayout.LayoutParams qlp = new LinearLayout.LayoutParams(Ui.dp(this, 220), Ui.dp(this, 220));
         qlp.topMargin = Ui.dp(this, 12);
         qrCard.addView(qrView, qlp);
-        TextView qc = Ui.text(this, "没装 App？用手机相机扫一扫\n同一 WiFi 即可下载安装 Beamling", 12, Ui.SUB, Ui.W_REG);
+        TextView qc = Ui.text(this, "没装 App？相机扫码下载安装\n已装 App？打开 App 扫码投屏", 12, Ui.SUB, Ui.W_REG);
         qc.setGravity(Gravity.CENTER);
         qrCard.addView(qc, Ui.mt(this, 12));
         qrUrl = Ui.text(this, "", 10.5f, Ui.MUTED, Ui.W_MONO);
@@ -525,7 +525,9 @@ public class ReceiverActivity extends Activity {
                 qrCard.setVisibility(View.GONE);
                 return;
             }
-            String url = "http://" + ip + ":" + UPDATE_PORT + "/Beamling.apk";
+            // 一码多用：浏览器/相机扫码打开即下载 APK（? 后参数被服务器忽略）；
+            // App 内「扫码投屏」读取 pin 参数自动填入投屏码并连接
+            String url = "http://" + ip + ":" + UPDATE_PORT + "/Beamling.apk?pin=" + sessionPin;
             QrCode q = QrCode.encode(url);
             if (q == null) {
                 qrCard.setVisibility(View.GONE);
@@ -533,7 +535,7 @@ public class ReceiverActivity extends Activity {
             }
             qrCard.setVisibility(View.VISIBLE);
             qrView.setQr(q);
-            qrUrl.setText(url);
+            qrUrl.setText(ip + ":" + UPDATE_PORT + " · 投屏码已内置");
         } catch (Exception e) {
             Log.w(TAG, "qr refresh failed", e);
         }
@@ -843,11 +845,9 @@ public class ReceiverActivity extends Activity {
     }
 
     private String apkShaCached(File apk) throws Exception {
-        String s = apkSha;
-        if (s == null) {
-            s = sha256Hex(apk);
-            apkSha = s;
-        }
+        // 每次按当前文件重新计算（约 120KB，开销可忽略）：避免 APK 被系统升级替换后仍返回旧哈希
+        String s = sha256Hex(apk);
+        apkSha = s;
         return s;
     }
 
@@ -945,13 +945,17 @@ public class ReceiverActivity extends Activity {
                     + ",\"sha256\":\"" + apkShaCached(apkFile) + "\"}";
             byte[] body = json.getBytes("UTF-8");
             String head = "HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\n"
+                    + "Cache-Control: no-store\r\n"
                     + "Content-Length: " + body.length + "\r\nConnection: close\r\n\r\n";
             out.write(head.getBytes("UTF-8"));
             out.write(body);
             out.flush();
-        } else if ("/Beamling.apk".equals(path)) {
+        } else if ("/Beamling.apk".equals(path) || "/MiniCast.apk".equals(path)
+                || "/beamling.apk".equals(path)) {
+            // /MiniCast.apk：兼容更名前 MiniCast 旧版发送端（其更新器写死旧文件名），下载到 Beamling 安装包
             long size = apkFile.length();
             String head = "HTTP/1.1 200 OK\r\nContent-Type: application/vnd.android.package-archive\r\n"
+                    + "Cache-Control: no-store\r\n"
                     + "Content-Length: " + size + "\r\nConnection: close\r\n\r\n";
             out.write(head.getBytes("UTF-8"));
             java.io.FileInputStream fis = new java.io.FileInputStream(apkFile);
@@ -993,9 +997,30 @@ public class ReceiverActivity extends Activity {
             out.write(head.getBytes("UTF-8"));
             out.write(body);
             out.flush();
+        } else if ("/focus".equals(path)) {
+            // 让投影仪重新自动对焦：拉起厂商对焦组件（com.threeto.autofocus/.MainActivity）
+            boolean ok = true;
+            String err = "";
+            if (casting) {
+                ok = false; err = "busy_casting";
+            } else if (!hasFocusApp()) {
+                ok = false; err = "no_focus_app";
+            } else {
+                ensureFocusBootProp();
+                ReceiverService.wakeTemporarily();
+                new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
+                    @Override public void run() { launchProjectorFocus(); }
+                }, 300);
+            }
+            byte[] body = ("{\"ok\":" + ok + (err.isEmpty() ? "" : ",\"error\":\"" + err + "\"") + "}").getBytes("UTF-8");
+            String head = "HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\n"
+                    + "Content-Length: " + body.length + "\r\nConnection: close\r\n\r\n";
+            out.write(head.getBytes("UTF-8"));
+            out.write(body);
+            out.flush();
         } else {
-            byte[] body = "Beamling HTTP server. GET /version /Beamling.apk /sleep /wake; POST /install (raw APK)".getBytes("UTF-8");
-            String head = "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\n"
+            byte[] body = "Not Found. Beamling HTTP server: GET /version /Beamling.apk /sleep /wake /focus; POST /install".getBytes("UTF-8");
+            String head = "HTTP/1.1 404 Not Found\r\nContent-Type: text/plain; charset=utf-8\r\n"
                     + "Content-Length: " + body.length + "\r\nConnection: close\r\n\r\n";
             out.write(head.getBytes("UTF-8"));
             out.write(body);
@@ -1054,6 +1079,40 @@ public class ReceiverActivity extends Activity {
     }
 
     /** 进入系统休眠/待机：优先 PowerManager.goToSleep（需 DEVICE_POWER，特权系统版），否则退回设备管理 lockNow()。 */
+    private boolean hasFocusApp() {
+        try {
+            return getPackageManager().getPackageInfo("com.threeto.autofocus", 0) != null;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** 厂商对焦组件要求系统属性 sys.threeto.bootcompleted=1 才真正执行（否则 onCreate 直接 finish） */
+    private static void ensureFocusBootProp() {
+        try {
+            Class<?> sp = Class.forName("android.os.SystemProperties");
+            java.lang.reflect.Method set = sp.getMethod("set", String.class, String.class);
+            set.invoke(null, "sys.threeto.bootcompleted", "1");
+        } catch (Throwable t) {
+            Log.w(TAG, "focus boot prop via reflection failed: " + t);
+        }
+        try {
+            Runtime.getRuntime().exec(new String[]{"/system/bin/setprop", "sys.threeto.bootcompleted", "1"});
+        } catch (Throwable ignore) { }
+    }
+
+    private void launchProjectorFocus() {
+        try {
+            Intent it = new Intent();
+            it.setClassName("com.threeto.autofocus", "com.threeto.autofocus.MainActivity");
+            it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(it);
+            Log.i(TAG, "/focus launched ThreetoAutoFocus");
+        } catch (Exception e) {
+            Log.w(TAG, "launch projector focus failed", e);
+        }
+    }
+
     private void performSleep() {
         try {
             android.os.PowerManager pm = (android.os.PowerManager) getSystemService(POWER_SERVICE);

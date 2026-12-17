@@ -14,7 +14,7 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
-/** 入口：品牌启动页，选择本机角色（投影仪接收端 / 手机发送端） */
+/** 入口路由：投影仪/电视（无触摸屏、leanback）直接进入接收端，手机/平板直接进入发送端；带 role_chooser=true 时才显示手动角色选择页 */
 public class MainActivity extends Activity {
 
     private View firstRole;
@@ -49,6 +49,16 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        // 自动区分设备角色：无需每次启动手动选择；只有从 App 内「切换角色」进入时才显示选择页
+        boolean chooser = getIntent() != null && getIntent().getBooleanExtra("role_chooser", false);
+        if (!chooser) {
+            Class<?> target = isTvLike() ? ReceiverActivity.class : SenderActivity.class;
+            Intent it = new Intent(this, target);
+            it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            startActivity(it);
+            finish();
+            return;
+        }
         getWindow().setStatusBarColor(Color.TRANSPARENT);
         getWindow().setNavigationBarColor(Ui.BG);
 

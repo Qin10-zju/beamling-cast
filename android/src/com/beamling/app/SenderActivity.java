@@ -23,6 +23,7 @@ import android.provider.Settings;
 import android.text.Editable;
 import android.text.InputType;
 import android.text.TextWatcher;
+import android.util.Log;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -65,6 +66,8 @@ public class SenderActivity extends Activity {
     private static final int REQ_PROJECTION = 100;
     private static final int REQ_AUDIO = 101;
     private static final int REQ_NOTIF = 102;
+    private static final int REQ_SCAN = 103;
+    private static final int REQ_CAMERA = 104;
     static final int DISCOVERY_PORT = 8766;
 
     private static final String[] Q_NAMES = {"流畅", "标准", "超清"};
@@ -91,8 +94,8 @@ public class SenderActivity extends Activity {
     // ---- 准备态 ----
     private LinearLayout setupGroup, manualRow;
     private LinearLayout deviceList;
-    private TextView searchBtn, deviceStatus, manualToggle, qualityNote, startBtn, updateBtn;
-    private TextView powerSleepBtn, powerWakeBtn;
+    private TextView searchBtn, scanBtn, deviceStatus, manualToggle, qualityNote, startBtn, updateBtn;
+    private TextView powerSleepBtn, powerWakeBtn, focusBtn;
     private volatile boolean powerBusy = false;
     private TextView recvVerText, upgradeBtn;
     private volatile boolean installBusy = false;
@@ -254,6 +257,17 @@ public class SenderActivity extends Activity {
         searchBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { startDiscovery(); }
         });
+        scanBtn = Ui.text(this, "扫码投屏", 12, 0xFF9DBBFF, Ui.W_MED);
+        scanBtn.setPadding(Ui.dp(this, 12), Ui.dp(this, 6), Ui.dp(this, 12), Ui.dp(this, 6));
+        scanBtn.setBackground(Ui.ripple(this, Ui.round(this, Ui.ACCENT_TINT, 100), 100, 0x33FFFFFF));
+        scanBtn.setClickable(true);
+        scanBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { requestScan(); }
+        });
+        LinearLayout.LayoutParams sblp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        sblp.rightMargin = Ui.dp(this, 8);
+        devHead.addView(scanBtn, sblp);
         devHead.addView(searchBtn);
         devCard.addView(devHead);
 
@@ -381,31 +395,38 @@ public class SenderActivity extends Activity {
         trust.setGravity(Gravity.CENTER);
         setupGroup.addView(trust, Ui.mt(this, 10));
 
-        // ---- 投影仪电源（紧凑） ----
+        // ---- 投影仪控制（紧凑：待机 / 唤醒 / 自动对焦） ----
         LinearLayout pwrCard = Ui.card(this);
         LinearLayout pwrHead = Ui.row(this);
-        pwrHead.addView(Ui.label(this, "投影仪电源"));
+        pwrHead.addView(Ui.label(this, "投影仪控制"));
         pwrHead.addView(new View(this), Ui.lpWeight(0, 1f));
         pwrHead.addView(Ui.text(this, "HTTP 8767", 10.5f, Ui.MUTED, Ui.W_REG));
         pwrCard.addView(pwrHead);
 
         LinearLayout pwrRow = Ui.row(this);
-        powerSleepBtn = smallButton("让投影仪待机", Ui.TEXT);
-        powerWakeBtn = smallButton("唤醒投影仪", Ui.TEXT);
+        powerSleepBtn = smallButton("待机", Ui.TEXT);
+        powerWakeBtn = smallButton("唤醒", Ui.TEXT);
+        focusBtn = smallButton("自动对焦", Ui.TEXT);
         powerSleepBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { projectorPower("sleep"); }
         });
         powerWakeBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { projectorPower("wake"); }
         });
+        focusBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { projectorFocus(); }
+        });
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
         pwrRow.addView(powerSleepBtn, slp);
         LinearLayout.LayoutParams wlp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
         wlp.leftMargin = Ui.dp(this, 8);
         pwrRow.addView(powerWakeBtn, wlp);
+        LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.25f);
+        flp.leftMargin = Ui.dp(this, 8);
+        pwrRow.addView(focusBtn, flp);
         pwrCard.addView(pwrRow, Ui.mt(this, 10));
 
-        TextView pwrTip = Ui.text(this, "仅支持轻休眠的机型 · 待机会关屏保网，开播自动亮屏", 11.5f, Ui.MUTED, Ui.W_REG);
+        TextView pwrTip = Ui.text(this, "轻休眠保持联网，开播自动亮屏 · 自动对焦约 15 秒", 11.5f, Ui.MUTED, Ui.W_REG);
         pwrCard.addView(pwrTip, Ui.mt(this, 8));
         setupGroup.addView(pwrCard, Ui.mt(this, 12));
 
@@ -431,6 +452,23 @@ public class SenderActivity extends Activity {
         TextView foot = Ui.text(this, "Beamling v" + versionName() + " · 开源免费", 11, 0xFF4B5A70, Ui.W_REG);
         foot.setGravity(Gravity.CENTER);
         setupGroup.addView(foot, Ui.mt(this, 18));
+
+        TextView switchRole = Ui.text(this, "本机是投影仪 / 电视？切换为接收端", 11.5f, 0xFF8AB4FF, Ui.W_MED);
+        switchRole.setGravity(Gravity.CENTER);
+        switchRole.setPadding(0, Ui.dp(this, 10), 0, Ui.dp(this, 6));
+        switchRole.setClickable(true);
+        switchRole.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                try {
+                    Intent it = new Intent(SenderActivity.this, MainActivity.class);
+                    it.putExtra("role_chooser", true);
+                    startActivity(it);
+                } catch (Exception e) {
+                    showBanner("无法打开角色切换：" + e.getMessage(), true);
+                }
+            }
+        });
+        setupGroup.addView(switchRole);
     }
 
     /** 紧凑次级按钮（工具卡片用，高度约 42dp） */
@@ -521,7 +559,7 @@ public class SenderActivity extends Activity {
                 refreshCastUi();
             }
         });
-        minimizeBtn = Ui.secondaryButton(this, "最小化 · 去播放视频", Ui.TEXT);
+        minimizeBtn = Ui.secondaryButton(this, "最小化", Ui.TEXT);
         minimizeBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { moveTaskToBack(true); }
         });
@@ -566,6 +604,10 @@ public class SenderActivity extends Activity {
         castGroup.setVisibility(View.VISIBLE);
         castPulse.start();
         refreshCastUi();
+        // 立即启动状态 ticker（不能只依赖 onResume：某些机型录屏授权弹窗不触发 pause/resume，
+        // 或 onResume 先于 onActivityResult，否则投屏仪表盘不刷新、静音按钮不出现、中断无提示）
+        handler.removeCallbacks(ticker);
+        handler.post(ticker);
         scroll.post(new Runnable() {
             @Override public void run() { scroll.scrollTo(0, 0); }
         });
@@ -593,7 +635,7 @@ public class SenderActivity extends Activity {
             if (!castingUi) return;
             long now = SystemClock.uptimeMillis();
             if (!CastService.active) {
-                if (CastService.lastError == null && now - uiStartAt < 1500) {
+                if (CastService.lastError == null && now - uiStartAt < 2500) {
                     handler.postDelayed(this, 200);
                     return;
                 }
@@ -917,6 +959,14 @@ public class SenderActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQ_CAMERA) {
+            if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                openScanner();
+            } else {
+                showBanner("未授权相机，无法扫码（可手动输入 IP 与投屏码）", true);
+            }
+            return;
+        }
         if (requestCode == REQ_AUDIO) {
             boolean granted = grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED;
             audioDenied = !granted;
@@ -930,6 +980,13 @@ public class SenderActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_SCAN) {
+            if (resultCode == RESULT_OK && data != null) {
+                String text = data.getStringExtra(ScanActivity.EXTRA_RESULT);
+                applyScanResult(text);
+            }
+            return;
+        }
         if (requestCode != REQ_PROJECTION) return;
         restoreStartBtn();
         if (resultCode == RESULT_OK && data != null) {
@@ -1032,9 +1089,28 @@ public class SenderActivity extends Activity {
                         return;
                     }
                     runOnUiOnUiThread("发现新版本 v" + verName + "，正在从投影仪下载…", false);
-                    byte[] data = httpGetBytes(base + "/Beamling.apk");
-                    if (sha.length() > 0 && !sha.equalsIgnoreCase(sha256Hex(data))) {
-                        runOnUiOnUiThread("更新包校验失败（SHA-256 不符），已放弃", true);
+                    byte[] data = null;
+                    String gotSha = "";
+                    for (int attempt = 0; attempt < 2; attempt++) {
+                        data = httpGetBytes(base + "/Beamling.apk");
+                        gotSha = sha256Hex(data);
+                        if (sha.isEmpty() || sha.equalsIgnoreCase(gotSha)) break;
+                        Log.w("BeamlingS", "update sha mismatch attempt=" + attempt
+                                + " expected=" + sha + " got=" + gotSha + " len=" + data.length);
+                        if (attempt == 0) {
+                            // 防止投影仪刚升级替换 APK 的瞬间拿到旧哈希/新文件，重取一次版本与安装包
+                            try {
+                                JSONObject o2 = new JSONObject(httpGetString(base + "/version"));
+                                sha = o2.optString("sha256", sha);
+                            } catch (Exception ignore) { }
+                        }
+                    }
+                    if (!sha.isEmpty() && !sha.equalsIgnoreCase(gotSha)) {
+                        runOnUiOnUiThread("更新包校验失败（SHA-256 不符），已重试仍未通过，请稍后再试", true);
+                        return;
+                    }
+                    if (data == null || data.length < 1024 || data[0] != 'P' || data[1] != 'K') {
+                        runOnUiOnUiThread("更新包无效（不是完整 APK），请稍后再试", true);
                         return;
                     }
                     final File out = UpdateProvider.apkFile(SenderActivity.this);
@@ -1073,6 +1149,7 @@ public class SenderActivity extends Activity {
         final boolean sleep = "sleep".equals(action);
         powerSleepBtn.setAlpha(0.55f);
         powerWakeBtn.setAlpha(0.55f);
+        focusBtn.setAlpha(0.55f);
         showBanner(sleep ? "正在让投影仪进入轻休眠…" : "正在唤醒投影仪…", false);
         new Thread(new Runnable() {
             @Override public void run() {
@@ -1096,6 +1173,7 @@ public class SenderActivity extends Activity {
                         @Override public void run() {
                             powerSleepBtn.setAlpha(1f);
                             powerWakeBtn.setAlpha(1f);
+                            focusBtn.setAlpha(1f);
                         }
                     });
                 }
@@ -1117,6 +1195,108 @@ public class SenderActivity extends Activity {
             return "投影仪进入待机失败（机型可能不支持轻休眠）";
         }
         return "投影仪未允许该操作" + (code.isEmpty() ? "" : "（" + code + "）");
+    }
+
+    // ================= 扫码投屏 =================
+    private void requestScan() {
+        if (CastService.active) {
+            showBanner("投屏中无法扫码；请先停止投屏", true);
+            return;
+        }
+        if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.CAMERA}, REQ_CAMERA);
+            return;
+        }
+        openScanner();
+    }
+
+    private void openScanner() {
+        try {
+            startActivityForResult(new Intent(this, ScanActivity.class), REQ_SCAN);
+        } catch (Exception e) {
+            showBanner("无法打开相机扫码：" + e.getMessage(), true);
+        }
+    }
+
+    /** 处理扫码结果：识别投影仪 IP / 投屏码并自动开始投屏 */
+    private void applyScanResult(String text) {
+        final ScanUtil.Parsed p = ScanUtil.parse(text);
+        if (p == null || p.ip == null || p.ip.isEmpty()) {
+            showBanner("二维码无效：不是 Beamling 投屏二维码", true);
+            return;
+        }
+        ipEdit.setText(p.ip);
+        preferredIp = p.ip;
+        prefs.edit().putString("last_ip", p.ip).apply();
+        Device d = devices.get(p.ip);
+        if (d == null) {
+            d = new Device(p.ip, "投影仪", p.port);
+            devices.put(p.ip, d);
+        }
+        rebuildDeviceList();
+        ipEdit.clearFocus();
+        scroll.post(new Runnable() {
+            @Override public void run() { scroll.smoothScrollTo(0, 0); }
+        });
+        if (p.pin != null && p.pin.length() == 4) {
+            pinView.setPin(p.pin);
+            prefs.edit().putString("last_pin", p.pin).apply();
+            showBanner("已识别投影仪 " + p.ip + "，投屏码已自动填入，正在启动投屏…", false);
+            handler.postDelayed(new Runnable() {
+                @Override public void run() {
+                    if (!requesting && !CastService.active && p.ip.equals(getTargetIp())) startCast();
+                }
+            }, 400);
+        } else {
+            showBanner("已识别投影仪 " + p.ip + "，请核对并输入 4 位投屏码", false);
+        }
+    }
+
+    // ================= 投影仪自动对焦：GET /focus =================
+    private void projectorFocus() {
+        if (powerBusy) return;
+        final String ip = getTargetIp();
+        if (ip.isEmpty()) {
+            showBanner("请先选择投影仪或填写 IP，再控制自动对焦", true);
+            return;
+        }
+        powerBusy = true;
+        powerSleepBtn.setAlpha(0.55f);
+        powerWakeBtn.setAlpha(0.55f);
+        focusBtn.setAlpha(0.55f);
+        showBanner("正在通知投影仪自动对焦…", false);
+        new Thread(new Runnable() {
+            @Override public void run() {
+                try {
+                    String body = httpGetString("http://" + ip + ":8767/focus");
+                    boolean ok = body != null && body.replace(" ", "").contains("\"ok\":true");
+                    if (ok) {
+                        runOnUiOnUiThread("已发送自动对焦指令，投影仪正在对焦（约 15 秒）", false);
+                    } else {
+                        String err = "";
+                        try { err = new JSONObject(body).optString("error", ""); } catch (Exception ignore) { }
+                        runOnUiOnUiThread(focusError(err), true);
+                    }
+                } catch (Exception e) {
+                    runOnUiOnUiThread("无法让投影仪自动对焦：" + friendlyPowerNetError(e), true);
+                } finally {
+                    powerBusy = false;
+                    runOnUiThread(new Runnable() {
+                        @Override public void run() {
+                            powerSleepBtn.setAlpha(1f);
+                            powerWakeBtn.setAlpha(1f);
+                            focusBtn.setAlpha(1f);
+                        }
+                    });
+                }
+            }
+        }, "projector-focus").start();
+    }
+
+    private static String focusError(String code) {
+        if ("busy_casting".equals(code)) return "投影仪正在投屏，无法自动对焦（请先停止投屏）";
+        if ("no_focus_app".equals(code)) return "这台投影仪不支持软件自动对焦（未找到厂商对焦组件）";
+        return "投影仪未允许自动对焦" + (code.isEmpty() ? "" : "（" + code + "）");
     }
 
     // ================= 投影仪端 App 升级：POST /install（推本机 APK） =================

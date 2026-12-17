@@ -71,6 +71,7 @@ public class CastService extends Service {
     static volatile int curLatencyMs = -1;
     static volatile int curRxQueue = 0;
     static volatile boolean curFeedback = false;
+    static volatile long lastFeedbackAt = 0L; // 最近一次收到有效反馈包的 elapsedRealtime ms (0=尚未收到)
 
     private volatile boolean running = false;
     private volatile boolean stopping = false;
@@ -147,6 +148,7 @@ public class CastService extends Service {
         lastRttMs = -1;
         curRxQueue = 0;
         curFeedback = false;
+        lastFeedbackAt = 0L;
         lastVideoSentPtsUs = 0L;
         peer = ip + ":" + port;
         startedAt = System.currentTimeMillis();
@@ -533,6 +535,11 @@ public class CastService extends Service {
                     while (alive(gen)) {
                         byte magic = din.readByte();
                         if (magic != FB_MAGIC) throw new IOException("bad feedback magic " + magic);
+                        // 收到首个有效反馈包后启用链路看门狗：接收端持续 200ms 一包；
+                        // 若 4 秒收不到（WiFi 静默断开 / 投影仪退出且无 RST），主动判定中断并反馈到手机界面
+                        if (s.getSoTimeout() != 4000) {
+                            try { s.setSoTimeout(4000); } catch (Exception ignore) { }
+                        }
                         int flags = din.readUnsignedByte();
                         din.readShort();               // reserved
                         int qdepth = din.readInt();
@@ -543,6 +550,7 @@ public class CastService extends Service {
                         int sessionMs = din.readInt();      // 诊断保留
 
                         curFeedback = true;
+                        lastFeedbackAt = SystemClock.elapsedRealtime();
                         curRxQueue = qdepth;
 
                         if ((flags & 2) != 0) {
@@ -572,7 +580,11 @@ public class CastService extends Service {
                 } catch (Exception e) {
                     if (alive(gen)) {
                         if (lastError == null || lastError.isEmpty()) {
-                            lastError = "投影仪已断开连接（可能退出了接收端或 WiFi 断开）";
+                            if (e instanceof SocketTimeoutException) {
+                                lastError = "与投影仪的连接已中断（4 秒未收到投影仪反馈，请检查投影仪或 WiFi）";
+                            } else {
+                                lastError = "投影仪已断开连接（可能退出了接收端或 WiFi 断开）";
+                            }
                         }
                         running = false;
                         closeSocket(s);

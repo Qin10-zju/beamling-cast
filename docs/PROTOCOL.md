@@ -136,21 +136,27 @@ bytes data[len]
   - 正常 EOF → 安静回等待；连接 reset 等 → "连接已中断"；用户主动点"断开本次投屏" → 安静回等待（不报错）。
 - 解码看门狗：有输入（1 s 内有输入）但 4 s 无解码输出 → 重建解码器并置 `needKey`。
 - 接收端内部线程：`accept`、`session`（含 `reader`、`watchdog`、`feedback`、`vdec`、`adec`）。每次会话使用局部队列/时钟/原子标志，旧会话不会污染新会话。
+- 发送端反馈读线程（v0.10.0）：收到接收端首包后启用 4s 读超时；接收端每 200ms 一包，超时即判定链路中断（WiFi 静默断开/投影仪异常退出），写入可读错误并由 `SenderActivity` ticker 显示。
+- 发送端 UI ticker（v0.10.0）：`enterCastingUi()` 直接启动 250ms ticker，不依赖 `onResume`；投屏中断后自动回到准备页并显示错误横幅。
 
 ## 7. 自更新（HTTP 8767，接收端提供）
 
 | 请求 | 响应 |
 |---|---|
-| `GET /version` | `200 application/json`：`{"versionCode":22,"versionName":"0.9.1","size":<bytes>,"sha256":"<64hex>"}`（取自接收端已安装 APK；SHA-256 进程内缓存） |
-| `GET /Beamling.apk` | `200 application/vnd.android.package-archive`，完整 APK 字节 |
+| `GET /version` | `200 application/json`：`{"versionCode":23,"versionName":"0.10.0","size":<bytes>,"sha256":"<64hex>"}`（取自接收端已安装 APK；每次按当前文件重新计算，响应带 `Cache-Control: no-store`） |
+| `GET /Beamling.apk`（别名 `/MiniCast.apk`、`/beamling.apk`） | `200 application/vnd.android.package-archive`，完整 APK 字节（`Cache-Control: no-store`）。`/MiniCast.apk` 兼容更名前 MiniCast v0.7.0 旧发送端的更新器 |
 | `GET /sleep` | `200 application/json`：`{"ok":true}` 或 `{"ok":false,"error":"no_permission"}`；先回包，随后 `goToSleep()`（需 `DEVICE_POWER`）或 `DevicePolicyManager.lockNow()`（需设备管理激活）让设备进入系统休眠/待机 |
 | `GET /wake` | `200 application/json`：`{"ok":true}`；点亮屏幕 30 秒并拉起接收界面（不建立投屏会话） |
+| `GET /focus` | `200 application/json`：`{"ok":true}` 或 `{"ok":false,"error":"busy_casting\|no_focus_app"}`；等待态下确保 `sys.threeto.bootcompleted=1` 并拉起厂商对焦组件 `com.threeto.autofocus/.MainActivity`（约 11–19 秒，完成后自动回到接收界面）；投屏中拒绝 |
 | `POST /install`（v0.9.0） | 请求体为原始 APK 字节（`Content-Length` ≤ 16 MiB）。接收端校验：可解析 APK → 包名必须是 `com.beamling.app` → `versionCode` 必须大于已装版本 → 签名必须与已装版本一致；通过后写入 cache 并调起系统安装器（`content://com.beamling.app.update/update.apk`，**需在投影仪上确认**；无静默安装）。响应 `200 application/json`：`{"ok":true,"mode":"prompt","versionCode":N}` 或 `{"ok":false,"error":"bad_apk\|wrong_package\|not_newer\|signature_mismatch\|bad_length\|incomplete\|read_failed\|install_failed"}` |
-| 其它 | `200 text/plain` 提示信息 |
+| 其它 | `404 text/plain`（v0.10.0 起；此前返回 200 提示文本，曾导致旧客户端把提示当安装包而 SHA 校验失败） |
 
 实现细节：先读完请求头（到 `\r\n\r\n`）再响应，避免 TCP RST（同时解析 `Content-Length` / `Expect: 100-continue`）。Android 发送端流程：检查「安装未知应用」权限（未授权则跳系统设置，返回后自动继续）→ 下载 → 校验 SHA-256 → 写入 cache → 通过 `ContentProvider`（`content://com.beamling.app.update/update.apk` + `FLAG_GRANT_READ_URI_PERMISSION`）调系统安装器。覆盖安装由 Android 强制校验签名一致。
 
-扫码安装（v0.9.0）：接收端等待页显示二维码，内容为 `http://<本机IP>:8767/Beamling.apk`（纯 Java 实现的 QR 生成器：Byte 模式、纠错 M、版本 1–10 自动选择、掩码按惩罚分自动选），手机相机扫码即可下载并安装与投影仪同版本、同签名的手机端。
+扫码安装 / 扫码投屏（v0.10.0，v0.9.0 起有码）：接收端等待页显示二维码，内容为 `http://<本机IP>:8767/Beamling.apk?pin=<4位投屏码>`（纯 Java 实现的 QR 生成器：Byte 模式、纠错 M、版本 1–10 自动选择、掩码按惩罚分自动选）。
+- 手机相机/浏览器扫码：请求路径为 `/Beamling.apk`（查询参数被服务器忽略）→ 下载安装同版本 APK。
+- App 内「扫码投屏」：解析 URL 主机与 `pin`/`port` 查询参数（也接受 `beamling://` 或 `BEAMLING|ip|port|pin`），自动填入并启动投屏；普通网页/WiFi 二维码会被拒绝。
+- 更新包校验：发送端 `GET /version` 取 `sha256` → 下载 → 校验；不一致时重取一次 `/version` 并重新下载后再判定，另校验 APK 魔数 `PK`。
 
 手机端给投影仪升级（v0.9.0）：发送端「投影仪端 App」卡片先 `GET /version`，若投影仪端版本较低则把本机 APK 以 `POST /install` 推给接收端。前提：投影仪已安装 Beamling 接收端并在线；系统常驻（persistent）安装的版本无法由安装器覆盖，需按 README 手动更新。
 

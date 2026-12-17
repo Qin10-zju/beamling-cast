@@ -2,6 +2,21 @@
 
 All notable changes to Beamling are documented here.
 
+## v0.10.0 — 扫码投屏（一码多用）+ 角色自动识别 + 投影仪自动对焦 + 旧版升级修复（2026-12-18）
+
+- **修复旧版 MiniCast 手机端「检查更新」报 SHA-256 不符**：根因是更名前 v0.7.0 更新器请求 `/MiniCast.apk`，新接收端对未知路径返回 `200` 提示文本被当成安装包；现 `/MiniCast.apk` 别名到当前 APK（与 `/version` 的 `sha256` 一致），未知路径改为 `404`；`/version` 每次按当前文件重新计算 SHA-256 并加 `Cache-Control: no-store`；发送端校验失败时重取一次版本与安装包后再判定，并校验 APK 魔数 `PK`。
+- **一码多用**：等待页二维码内容变为 `http://<IP>:8767/Beamling.apk?pin=<投屏码>`（服务器忽略查询参数，相机扫码仍直接下载 APK；App 内扫码读取 `pin` 自动连接）；二维码卡片标题改为「扫码安装 / 投屏」。
+- **手机端「扫码投屏」（v0.10.0）**：发送页设备卡片新增「扫码投屏」按钮 → 内置扫码页（Camera1 预览 + ZXing core 解码，纯代码取景框/压暗/角标）；识别二维码中的 IP/端口/投屏码后自动填入并开始投屏；拒绝非 Beamling 网页/普通二维码；相机权限被拒时回退手动输入。
+- **设备角色自动识别**：`MainActivity` 入口自动路由——无触摸屏/leanback/电视模式直接进入 `ReceiverActivity`，触屏手机/平板直接进入 `SenderActivity`；只有从页面底部「切换角色」进入时才显示手动选择页。启动无需再手动选接收端/发送端。
+- **投影仪自动对焦（v0.10.0）**：接收端 HTTP 8767 新增 `GET /focus`：投屏中返回 `busy_casting`，未装厂商对焦组件返回 `no_focus_app`；否则确保 `sys.threeto.bootcompleted=1`、临时点亮并拉起 `com.threeto.autofocus/.MainActivity`（实测 11–19 秒后自动回到接收等待页）。手机发送页「投影仪控制」卡片改为「待机 / 唤醒 / 自动对焦」三个紧凑按钮。
+- **修复投屏中交互消失 / 中断无反馈（手机发送端 v0.10.0 回归）**：
+  - `SenderActivity.enterCastingUi()` 现在直接启动状态 ticker（不再只依赖 `onResume`）：即使录屏授权弹窗不触发 pause/resume 或 onResume 先于 onActivityResult，投屏仪表盘也会持续刷新、静音/最小化/停止按钮正常出现。
+  - `CastService` 反馈读线程在收到首包后启用 4 秒读超时看门狗：WiFi 静默断开或投影仪异常退出且无 RST 时，主动判定「连接已中断（4 秒未收到投影仪反馈）」并关闭连接，手机界面回到准备页并给出红色错误横幅（ticker 启动宽限调到 2.5s）。
+  - 「最小化 · 去播放视频」按钮文案精简为「最小化」，避免 360dp 竖屏下换行；投屏仪表盘在 360×640dp 模拟与真机流程截图复核（计时、码率、静音、停止均正常显示）。
+- **界面微调**：二维码卡片说明文案精简避免换行截断；投影仪控制卡片标题/提示更新。
+- 版本：v0.10.0 / versionCode 23；协议帧格式不变（v3）。
+- 验证（投影仪 Android 9 + PC）：`/version` 与 `/Beamling.apk`、`/MiniCast.apk` SHA-256 一致；未知路径 404；真机等待页截图二维码 OpenCV 解码包含 `Beamling.apk?pin=`（实际 IP/投屏码已脱敏，示例见下）；`/focus` 在 prop=0 下可拉起对焦并完成返回；投屏中 `/focus` 返回 `busy_casting`；PC 投屏 200 帧 0 丢帧；JVM 扫码解析/旋转解码测试 15/15 PASS；公开 `tests/test_pc.py` 5/5 PASS；GUI 冒烟通过。
+
 ## v0.9.1 — 手机端/入口页排版重做 + 投影仪遥控焦点修复（2026-12-18）
 
 - **宽屏限宽居中**：手机发送页与入口页在横屏/平板/TV 上内容列最大 560dp 居中（不再被拉成超宽横条）；卡片内边距 18→16dp。

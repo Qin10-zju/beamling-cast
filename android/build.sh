@@ -84,6 +84,18 @@ winpath() {
   if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf '%s' "$1"; fi
 }
 
+# 第三方 jar（目前仅 android/libs/zxing-core-*.jar，Apache-2.0，用于 App 内扫码）
+LIBS_CP=""
+D8_EXTRA=()
+if [ -d libs ]; then
+  for j in libs/*.jar; do
+    [ -f "$j" ] || continue
+    pj="$(winpath "$ROOT/$j")"
+    LIBS_CP="${LIBS_CP:+$LIBS_CP:}$pj"
+    D8_EXTRA+=("$pj")
+  done
+fi
+
 rm -rf build && mkdir -p build/classes build/dex build/gen
 
 echo "[1/6] aapt2 link"
@@ -100,11 +112,12 @@ fi
 echo "[2/6] javac"
 { find src -name "*.java"; [ -d build/gen ] && find build/gen -name "*.java"; } > build/sources.txt
 "$JAVAC" -encoding UTF-8 -source 8 -target 8 -bootclasspath "$(winpath "$AJ")" \
+  ${LIBS_CP:+-classpath "$LIBS_CP"} \
   -d build/classes @build/sources.txt
 
 echo "[3/6] d8"
 CLASSES="$(find build/classes -name '*.class' | tr '\n' ' ')"
-"$D8" --lib "$(winpath "$AJ")" --min-api 26 --output build/dex $CLASSES
+"$D8" --lib "$(winpath "$AJ")" --min-api 26 --output build/dex $CLASSES "${D8_EXTRA[@]}"
 
 echo "[4/6] package"
 "$PY" - <<'PYEOF'
