@@ -93,6 +93,8 @@ public class SenderActivity extends Activity {
     private TextView searchBtn, deviceStatus, manualToggle, qualityNote, startBtn, updateBtn;
     private TextView powerSleepBtn, powerWakeBtn;
     private volatile boolean powerBusy = false;
+    private TextView recvVerText, upgradeBtn;
+    private volatile boolean installBusy = false;
     private EditText ipEdit;
     private PinView pinView;
     private LinearLayout banner;
@@ -390,6 +392,25 @@ public class SenderActivity extends Activity {
                 11.5f, Ui.MUTED, Ui.W_REG);
         pwrCard.addView(pwrTip, Ui.mt(this, 10));
         setupGroup.addView(pwrCard, Ui.mt(this, 14));
+
+        // ---- 投影仪端 App：把本机 APK 推给投影仪升级（HTTP 8767 POST /install） ----
+        LinearLayout appCard = Ui.card(this);
+        LinearLayout appHead = Ui.row(this);
+        appHead.addView(Ui.label(this, "投影仪端 App"));
+        appHead.addView(new View(this), Ui.lpWeight(0, 1f));
+        recvVerText = Ui.text(this, "未检测", 11, Ui.MUTED, Ui.W_REG);
+        appHead.addView(recvVerText);
+        appCard.addView(appHead);
+        TextView appTip = Ui.text(this,
+                "把手机上的 Beamling 推给投影仪升级（需投影仪已装接收端并在线；安装需在投影仪上确认；系统常驻安装的版本请按私有库说明手动更新）",
+                11.5f, Ui.MUTED, Ui.W_REG);
+        appCard.addView(appTip, Ui.mt(this, 8));
+        upgradeBtn = Ui.secondaryButton(this, "检测并升级投影仪端", Ui.TEXT);
+        upgradeBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { projectorUpgrade(); }
+        });
+        appCard.addView(upgradeBtn, Ui.mt(this, 12));
+        setupGroup.addView(appCard, Ui.mt(this, 14));
 
         TextView foot = Ui.text(this, "Beamling v" + versionName() + " · 开源免费", 11, 0xFF4B5A70, Ui.W_REG);
         foot.setGravity(Gravity.CENTER);
@@ -1070,6 +1091,105 @@ public class SenderActivity extends Activity {
             return "投影仪进入待机失败（机型可能不支持轻休眠）";
         }
         return "投影仪未允许该操作" + (code.isEmpty() ? "" : "（" + code + "）");
+    }
+
+    // ================= 投影仪端 App 升级：POST /install（推本机 APK） =================
+    private void projectorUpgrade() {
+        if (installBusy) return;
+        final String ip = getTargetIp();
+        if (ip.isEmpty()) {
+            showBanner("请先选择投影仪或填写 IP，再升级投影仪端", true);
+            return;
+        }
+        installBusy = true;
+        upgradeBtn.setAlpha(0.55f);
+        showBanner("正在检测投影仪端版本（" + ip + ":8767）…", false);
+        new Thread(new Runnable() {
+            @Override public void run() {
+                try {
+                    final String base = "http://" + ip + ":8767";
+                    JSONObject o = new JSONObject(httpGetString(base + "/version"));
+                    final int recvVer = o.optInt("versionCode", 0);
+                    final String recvName = o.optString("versionName", "?");
+                    runOnUiThread(new Runnable() {
+                        @Override public void run() { recvVerText.setText("接收端 v" + recvName); }
+                    });
+                    int myVer = getPackageManager().getPackageInfo(getPackageName(), 0).versionCode;
+                    if (recvVer >= myVer) {
+                        runOnUiOnUiThread("投影仪端已是最新（v" + recvName + "）", false);
+                        return;
+                    }
+                    runOnUiOnUiThread("正在把本机 v" + versionName() + " 推给投影仪（" + (apkSize() / 1024) + " KB）…", false);
+                    byte[] apk = readFile(new File(getApplicationInfo().sourceDir));
+                    String resp = httpPostBytes(base + "/install", apk);
+                    JSONObject r = new JSONObject(resp);
+                    if (r.optBoolean("ok", false)) {
+                        runOnUiOnUiThread("已推送给投影仪，请在投影仪上确认安装", false);
+                    } else {
+                        runOnUiOnUiThread("投影仪端升级失败：" + installError(r.optString("error", "")), true);
+                    }
+                } catch (Exception e) {
+                    runOnUiOnUiThread("无法升级投影仪端：" + friendlyPowerNetError(e)
+                            + "（投影仪需已安装 Beamling 接收端并在线）", true);
+                } finally {
+                    installBusy = false;
+                    runOnUiThread(new Runnable() {
+                        @Override public void run() { upgradeBtn.setAlpha(1f); }
+                    });
+                }
+            }
+        }, "projector-install").start();
+    }
+
+    private long apkSize() {
+        try { return new File(getApplicationInfo().sourceDir).length(); }
+        catch (Exception e) { return 0; }
+    }
+
+    private static String installError(String code) {
+        if ("not_newer".equals(code)) return "投影仪端已是最新或更高版本";
+        if ("signature_mismatch".equals(code)) return "签名不一致（两台设备装的是不同密钥的包），需先卸载投影仪端再安装";
+        if ("bad_apk".equals(code) || "wrong_package".equals(code)) return "推送的不是 Beamling 安装包";
+        if ("bad_length".equals(code) || "incomplete".equals(code) || "read_failed".equals(code)) return "传输中断，请重试";
+        if ("install_failed".equals(code)) return "投影仪无法启动安装器";
+        return "投影仪拒绝了本次升级" + (code.isEmpty() ? "" : "（" + code + "）");
+    }
+
+    private static byte[] readFile(File f) throws IOException {
+        java.io.FileInputStream fis = new java.io.FileInputStream(f);
+        ByteArrayOutputStream bo = new ByteArrayOutputStream();
+        byte[] buf = new byte[65536];
+        int n;
+        while ((n = fis.read(buf)) > 0) bo.write(buf, 0, n);
+        fis.close();
+        return bo.toByteArray();
+    }
+
+    private static String httpPostBytes(String url, byte[] data) throws IOException {
+        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+        c.setConnectTimeout(4000);
+        c.setReadTimeout(30000);
+        c.setRequestMethod("POST");
+        c.setDoOutput(true);
+        c.setFixedLengthStreamingMode(data.length);
+        c.setRequestProperty("Content-Type", "application/vnd.android.package-archive");
+        try {
+            java.io.OutputStream os = c.getOutputStream();
+            os.write(data);
+            os.flush();
+            os.close();
+            int code = c.getResponseCode();
+            InputStream in = code == 200 ? c.getInputStream() : c.getErrorStream();
+            if (in == null) throw new IOException("HTTP " + code);
+            ByteArrayOutputStream bo = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) bo.write(buf, 0, n);
+            in.close();
+            return new String(bo.toByteArray(), "UTF-8");
+        } finally {
+            c.disconnect();
+        }
     }
 
     private void runOnUiOnUiThread(final String msg, final boolean error) {

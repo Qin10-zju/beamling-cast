@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Beamling PC 发送端（v0.8.3）
+Beamling PC 发送端（v0.9.0）
   ffmpeg gdigrab 抓主屏 -> H.264（libx264 优先 / NVENC 回退）
   + WASAPI loopback 内录 -> AAC 192k（20ms 小块）
   -> Beamling 私有协议（TCP 8765）推给投影仪上的 Beamling 接收端。

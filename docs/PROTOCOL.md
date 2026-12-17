@@ -141,13 +141,18 @@ bytes data[len]
 
 | 请求 | 响应 |
 |---|---|
-| `GET /version` | `200 application/json`：`{"versionCode":18,"versionName":"0.8.1","size":<bytes>,"sha256":"<64hex>"}`（取自接收端已安装 APK；SHA-256 进程内缓存） |
+| `GET /version` | `200 application/json`：`{"versionCode":21,"versionName":"0.9.0","size":<bytes>,"sha256":"<64hex>"}`（取自接收端已安装 APK；SHA-256 进程内缓存） |
 | `GET /Beamling.apk` | `200 application/vnd.android.package-archive`，完整 APK 字节 |
 | `GET /sleep` | `200 application/json`：`{"ok":true}` 或 `{"ok":false,"error":"no_permission"}`；先回包，随后 `goToSleep()`（需 `DEVICE_POWER`）或 `DevicePolicyManager.lockNow()`（需设备管理激活）让设备进入系统休眠/待机 |
 | `GET /wake` | `200 application/json`：`{"ok":true}`；点亮屏幕 30 秒并拉起接收界面（不建立投屏会话） |
+| `POST /install`（v0.9.0） | 请求体为原始 APK 字节（`Content-Length` ≤ 16 MiB）。接收端校验：可解析 APK → 包名必须是 `com.beamling.app` → `versionCode` 必须大于已装版本 → 签名必须与已装版本一致；通过后写入 cache 并调起系统安装器（`content://com.beamling.app.update/update.apk`，**需在投影仪上确认**；无静默安装）。响应 `200 application/json`：`{"ok":true,"mode":"prompt","versionCode":N}` 或 `{"ok":false,"error":"bad_apk\|wrong_package\|not_newer\|signature_mismatch\|bad_length\|incomplete\|read_failed\|install_failed"}` |
 | 其它 | `200 text/plain` 提示信息 |
 
-实现细节：先读完请求头（到 `\r\n\r\n`）再响应，避免 TCP RST。Android 发送端流程：检查「安装未知应用」权限（未授权则跳系统设置，返回后自动继续）→ 下载 → 校验 SHA-256 → 写入 cache → 通过 `ContentProvider`（`content://com.beamling.app.update/update.apk` + `FLAG_GRANT_READ_URI_PERMISSION`）调系统安装器。覆盖安装由 Android 强制校验签名一致。
+实现细节：先读完请求头（到 `\r\n\r\n`）再响应，避免 TCP RST（同时解析 `Content-Length` / `Expect: 100-continue`）。Android 发送端流程：检查「安装未知应用」权限（未授权则跳系统设置，返回后自动继续）→ 下载 → 校验 SHA-256 → 写入 cache → 通过 `ContentProvider`（`content://com.beamling.app.update/update.apk` + `FLAG_GRANT_READ_URI_PERMISSION`）调系统安装器。覆盖安装由 Android 强制校验签名一致。
+
+扫码安装（v0.9.0）：接收端等待页显示二维码，内容为 `http://<本机IP>:8767/Beamling.apk`（纯 Java 实现的 QR 生成器：Byte 模式、纠错 M、版本 1–10 自动选择、掩码按惩罚分自动选），手机相机扫码即可下载并安装与投影仪同版本、同签名的手机端。
+
+手机端给投影仪升级（v0.9.0）：发送端「投影仪端 App」卡片先 `GET /version`，若投影仪端版本较低则把本机 APK 以 `POST /install` 推给接收端。前提：投影仪已安装 Beamling 接收端并在线；系统常驻（persistent）安装的版本无法由安装器覆盖，需按 README 手动更新。
 
 待机/唤醒补充（v0.8.1）：
 - 任何 TCP 8765 新连接都会触发接收端 `ACQUIRE_CAUSES_WAKEUP` 点亮屏幕并拉起接收界面（不要求先完成 header）。

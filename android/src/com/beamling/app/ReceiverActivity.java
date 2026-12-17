@@ -7,6 +7,8 @@ import android.app.admin.DevicePolicyManager;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
 import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
@@ -15,6 +17,7 @@ import android.media.AudioTrack;
 import android.media.MediaCodec;
 import android.media.MediaCodecInfo;
 import android.media.MediaFormat;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -40,6 +43,7 @@ import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.EOFException;
 import java.io.File;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
@@ -61,7 +65,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * Beamling 接收端（投影仪/电视）v0.8.2：
+ * Beamling 接收端（投影仪/电视）v0.9.0：
  *  - TCP 8765：H.264/H.265 + AAC 硬解显示；单客户端闸门；PIN 投屏码（同 IP 60s 内错 5 次锁 30s）
  *  - 协议 v0.7：type6 心跳保活（静止画面不产帧也不误判断线）；codecId bit3 协商反馈，
  *              每 200ms 回 36 字节状态包（延迟/队列/needKey/ping 回显/错误码）
@@ -85,6 +89,9 @@ public class ReceiverActivity extends Activity {
     private LinearLayout waitingPanel, topBar, ctrlPanel, waitError;
     private TextView waitErrorText, waitHint, statusTop, ctrlInfo;
     private TextView closeBtn, discBtn;
+    private LinearLayout qrCard;
+    private QrView qrView;
+    private TextView qrUrl;
     private final TextView[] pinTiles = new TextView[4];
     private View pulseDotWait, pulseDotTop;
     private ObjectAnimator pulseAnim1, pulseAnim2;
@@ -112,6 +119,8 @@ public class ReceiverActivity extends Activity {
     private volatile Socket clientSocket;
     private volatile boolean casting = false;
     private volatile boolean manualDisconnect = false;
+    /** 握手（header）阶段标志：此阶段的对端断开/超时/非本协议流量都静默处理，不在等待页报错 */
+    private volatile boolean headerStage = false;
 
     // 当前会话的画面信息（供控制面板展示）
     private volatile int liveW = 0, liveH = 0;
@@ -147,6 +156,11 @@ public class ReceiverActivity extends Activity {
         final long ptsUs;
         Frame(byte[] d, boolean k) { this(d, k, 0L); }
         Frame(byte[] d, boolean k, long p) { data = d; key = k; ptsUs = p; }
+    }
+
+    /** 握手未完成就结束（端口探测、取消连接等）：不显示错误 */
+    private static final class SilentEnd extends Exception {
+        private static final long serialVersionUID = 1L;
     }
 
     /** 有界视频帧队列：满时整段丢弃并进入 dropping，直到下一个关键帧才恢复（保证解码参考链完整） */
@@ -207,6 +221,7 @@ public class ReceiverActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        retirePreviousInstance();
         inst = this;
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
                 | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
@@ -297,13 +312,57 @@ public class ReceiverActivity extends Activity {
         pulseAnim2.start();
     }
 
+    /** 进程内若已有旧实例（Activity 被重建 / 被重复启动），先让它停线程并释放端口，避免新实例 EADDRINUSE */
+    private static void retirePreviousInstance() {
+        ReceiverActivity old = inst;
+        if (old == null) return;
+        try {
+            old.running = false;
+            try { if (old.serverSocket != null) old.serverSocket.close(); } catch (Exception ignore) { }
+            try { if (old.discoverySocket != null) old.discoverySocket.close(); } catch (Exception ignore) { }
+            try { if (old.updateServer != null) old.updateServer.close(); } catch (Exception ignore) { }
+            old.serverSocket = null;
+            old.discoverySocket = null;
+            old.updateServer = null;
+            Log.i(TAG, "retired previous instance");
+        } catch (Exception ignore) { }
+    }
+
+    /** 绑定监听端口：被旧实例占用时重试几次（Activity 重建/旧实例尚未收尾） */
+    private ServerSocket bindServer(int port, String what) throws Exception {
+        java.net.BindException last = null;
+        for (int attempt = 0; attempt < 8; attempt++) {
+            ServerSocket ss = new ServerSocket();
+            try {
+                ss.setReuseAddress(true);
+                ss.bind(new InetSocketAddress(port));
+                if (attempt > 0) Log.i(TAG, what + " server bound after retry " + attempt);
+                return ss;
+            } catch (java.net.BindException be) {
+                last = be;
+                try { ss.close(); } catch (Exception ignore) { }
+                try { Thread.sleep(400); } catch (InterruptedException ignore) { }
+            }
+        }
+        throw last;
+    }
+
     // ================= 等待页 UI =================
     private void buildWaitingUi(FrameLayout root) {
         waitingPanel = new LinearLayout(this);
         waitingPanel.setOrientation(LinearLayout.VERTICAL);
         waitingPanel.setGravity(Gravity.CENTER_HORIZONTAL);
-        int hp = Ui.dp(this, 44);
-        waitingPanel.setPadding(hp, Ui.dp(this, 20), hp, Ui.dp(this, 20));
+        int hp = Ui.dp(this, 40);
+        waitingPanel.setPadding(hp, Ui.dp(this, 16), hp, Ui.dp(this, 16));
+
+        boolean narrow = getResources().getDisplayMetrics().widthPixels < Ui.dp(this, 820);
+        LinearLayout mainRow = new LinearLayout(this);
+        mainRow.setOrientation(narrow ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
+        mainRow.setGravity(Gravity.CENTER);
+
+        LinearLayout left = new LinearLayout(this);
+        left.setOrientation(LinearLayout.VERTICAL);
+        left.setGravity(Gravity.CENTER_HORIZONTAL);
 
         // 品牌行：渐变 Logo + Beamling
         LinearLayout brand = Ui.row(this);
@@ -321,7 +380,7 @@ public class ReceiverActivity extends Activity {
         LinearLayout.LayoutParams bnlp = Ui.lp(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         bnlp.leftMargin = Ui.dp(this, 10);
         brand.addView(brandName, bnlp);
-        waitingPanel.addView(brand);
+        left.addView(brand);
 
         // 状态胶囊
         LinearLayout statusPill = Ui.row(this);
@@ -338,7 +397,7 @@ public class ReceiverActivity extends Activity {
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         splp.topMargin = Ui.dp(this, 18);
         splp.gravity = Gravity.CENTER_HORIZONTAL;
-        waitingPanel.addView(statusPill, splp);
+        left.addView(statusPill, splp);
 
         // 投屏码标题
         TextView pinLabel = Ui.text(this, "投 屏 码", 13, Ui.SUB, Ui.W_MED);
@@ -348,7 +407,7 @@ public class ReceiverActivity extends Activity {
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         pllp.topMargin = Ui.dp(this, 22);
         pllp.gravity = Gravity.CENTER_HORIZONTAL;
-        waitingPanel.addView(pinLabel, pllp);
+        left.addView(pinLabel, pllp);
 
         // 四位大号投屏码牌
         LinearLayout pinRow = Ui.row(this);
@@ -365,7 +424,10 @@ public class ReceiverActivity extends Activity {
             pinRow.addView(tile, lp);
             pinTiles[i] = tile;
         }
-        waitingPanel.addView(pinRow, Ui.mt(this, 12));
+        LinearLayout.LayoutParams prlp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        prlp.topMargin = Ui.dp(this, 12);
+        left.addView(pinRow, prlp);
 
         TextView pinSub = Ui.text(this, "在手机或电脑上输入此码开始投屏", 13, Ui.SUB, Ui.W_REG);
         pinSub.setGravity(Gravity.CENTER);
@@ -373,7 +435,7 @@ public class ReceiverActivity extends Activity {
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         pslp.topMargin = Ui.dp(this, 12);
         pslp.gravity = Gravity.CENTER_HORIZONTAL;
-        waitingPanel.addView(pinSub, pslp);
+        left.addView(pinSub, pslp);
 
         // 错误 / 中断提示胶囊
         waitError = new LinearLayout(this);
@@ -388,7 +450,50 @@ public class ReceiverActivity extends Activity {
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         welp.topMargin = Ui.dp(this, 14);
         welp.gravity = Gravity.CENTER_HORIZONTAL;
-        waitingPanel.addView(waitError, welp);
+        left.addView(waitError, welp);
+
+        // ---- 扫码安装卡片：没装 App 的手机扫一扫即可安装 ----
+        qrCard = new LinearLayout(this);
+        qrCard.setOrientation(LinearLayout.VERTICAL);
+        qrCard.setGravity(Gravity.CENTER_HORIZONTAL);
+        GradientDrawable qbg = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{0xF0162136, 0xF0101826});
+        qbg.setCornerRadius(Ui.dp(this, 22));
+        qbg.setStroke(Math.max(1, Ui.dp(this, 1)), 0xFF22324A);
+        qrCard.setBackground(qbg);
+        int qp = Ui.dp(this, 18);
+        qrCard.setPadding(qp, qp, qp, qp);
+        TextView qt = Ui.text(this, "手机扫码安装", 15.5f, Ui.TEXT, Ui.W_BOLD);
+        qt.setGravity(Gravity.CENTER);
+        qrCard.addView(qt);
+        qrView = new QrView(this);
+        LinearLayout.LayoutParams qlp = new LinearLayout.LayoutParams(Ui.dp(this, 220), Ui.dp(this, 220));
+        qlp.topMargin = Ui.dp(this, 12);
+        qrCard.addView(qrView, qlp);
+        TextView qc = Ui.text(this, "没装 App？用手机相机扫一扫\n同一 WiFi 即可下载安装 Beamling", 12, Ui.SUB, Ui.W_REG);
+        qc.setGravity(Gravity.CENTER);
+        qrCard.addView(qc, Ui.mt(this, 12));
+        qrUrl = Ui.text(this, "", 10.5f, Ui.MUTED, Ui.W_MONO);
+        qrUrl.setGravity(Gravity.CENTER);
+        qrCard.addView(qrUrl, Ui.mt(this, 6));
+
+        if (narrow) {
+            mainRow.addView(left, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            clp.topMargin = Ui.dp(this, 20);
+            mainRow.addView(qrCard, clp);
+        } else {
+            // 左列固定宽度：内部投屏码牌按固定尺寸排布，避免 WRAP_CONTENT 父容器把两端挤压
+            mainRow.addView(left, new LinearLayout.LayoutParams(
+                    Ui.dp(this, 372), LinearLayout.LayoutParams.WRAP_CONTENT));
+            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            clp.leftMargin = Ui.dp(this, 40);
+            mainRow.addView(qrCard, clp);
+        }
+        waitingPanel.addView(mainRow);
 
         // 双端指引卡片
         LinearLayout guideRow = Ui.row(this);
@@ -400,16 +505,38 @@ public class ReceiverActivity extends Activity {
         LinearLayout.LayoutParams gp2 = new LinearLayout.LayoutParams(Ui.dp(this, 330), LinearLayout.LayoutParams.WRAP_CONTENT);
         gp2.leftMargin = Ui.dp(this, 16);
         guideRow.addView(g2, gp2);
-        waitingPanel.addView(guideRow, Ui.mt(this, 24));
+        waitingPanel.addView(guideRow, Ui.mt(this, 22));
 
         // 脚注：机型 · IP · 端口 · 版本
         waitHint = Ui.text(this, "", 12, Ui.MUTED, Ui.W_REG);
         waitHint.setGravity(Gravity.CENTER);
-        waitingPanel.addView(waitHint, Ui.mt(this, 20));
+        waitingPanel.addView(waitHint, Ui.mt(this, 16));
 
         FrameLayout.LayoutParams wlp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER);
         root.addView(waitingPanel, wlp);
+    }
+
+    /** 刷新扫码安装二维码（IP 可能变化；无法生成时隐藏卡片） */
+    private void refreshInstallQr() {
+        try {
+            String ip = localIp();
+            if (ip == null || ip.startsWith("未知") || ip.length() < 7) {
+                qrCard.setVisibility(View.GONE);
+                return;
+            }
+            String url = "http://" + ip + ":" + UPDATE_PORT + "/Beamling.apk";
+            QrCode q = QrCode.encode(url);
+            if (q == null) {
+                qrCard.setVisibility(View.GONE);
+                return;
+            }
+            qrCard.setVisibility(View.VISIBLE);
+            qrView.setQr(q);
+            qrUrl.setText(url);
+        } catch (Exception e) {
+            Log.w(TAG, "qr refresh failed", e);
+        }
     }
 
     private LinearLayout guideCard(String title, String line1, String line2, int c1, int c2) {
@@ -631,6 +758,7 @@ public class ReceiverActivity extends Activity {
                 topBar.setVisibility(View.GONE);
                 ctrlPanel.setVisibility(View.GONE);
                 waitHint.setText(localInfoLine());
+                refreshInstallQr();
                 if (hint == null || hint.isEmpty()) {
                     waitError.setVisibility(View.GONE);
                 } else {
@@ -700,9 +828,7 @@ public class ReceiverActivity extends Activity {
     // ---------- 自更新 HTTP 服务（8767）：/version + /Beamling.apk ----------
     private void runUpdateServer() {
         try {
-            ServerSocket ss = new ServerSocket();
-            ss.setReuseAddress(true);
-            ss.bind(new InetSocketAddress(UPDATE_PORT));
+            ServerSocket ss = bindServer(UPDATE_PORT, "update");
             updateServer = ss;
             Log.i(TAG, "update server on " + UPDATE_PORT);
             while (running) {
@@ -735,19 +861,39 @@ public class ReceiverActivity extends Activity {
             if (b != '\r') lineBuf.write(b);
         }
         String[] parts = new String(lineBuf.toByteArray(), "UTF-8").split(" ");
+        String method = parts.length >= 1 ? parts[0] : "GET";
         String path = parts.length >= 2 ? parts[1] : "/";
         int q = path.indexOf('?');
         if (q >= 0) path = path.substring(0, q);
 
-        // 读完请求头再响应，避免未读数据触发 TCP RST
+        // 读完请求头再响应，避免未读数据触发 TCP RST（同时解析 Content-Length / Expect）
         try { c.setSoTimeout(300); } catch (Exception ignore) { }
         int hcnt = 0, last = 0, last2 = 0;
+        int contentLength = 0;
+        boolean expectContinue = false;
+        StringBuilder hline = new StringBuilder();
         try {
-            while (hcnt < 8192) {
+            while (hcnt < 16384) {
                 int x = in.read();
                 if (x < 0) break;
                 hcnt++;
                 if (x == '\n' && last == '\r' && last2 == '\n') break;
+                if (x == '\n') {
+                    String hl = hline.toString();
+                    hline.setLength(0);
+                    int colon = hl.indexOf(':');
+                    if (colon > 0) {
+                        String k = hl.substring(0, colon).trim();
+                        String v = hl.substring(colon + 1).trim();
+                        if (k.equalsIgnoreCase("Content-Length")) {
+                            try { contentLength = Integer.parseInt(v); } catch (Exception ignore) { }
+                        } else if (k.equalsIgnoreCase("Expect") && v.toLowerCase().contains("100-continue")) {
+                            expectContinue = true;
+                        }
+                    }
+                } else if (x != '\r') {
+                    hline.append((char) x);
+                }
                 last2 = last;
                 last = x;
             }
@@ -755,6 +901,41 @@ public class ReceiverActivity extends Activity {
 
         java.io.OutputStream out = c.getOutputStream();
         File apkFile = new File(getApplicationInfo().sourceDir);
+
+        if ("POST".equalsIgnoreCase(method) && "/install".equals(path)) {
+            // 手机端把本机 APK 推给投影仪升级：校验包名/版本/签名后调起系统安装器（需在投影仪上确认）
+            String err = "";
+            byte[] body = null;
+            if (contentLength <= 0 || contentLength > 16 * 1024 * 1024) {
+                err = "bad_length";
+            } else {
+                try {
+                    if (expectContinue) {
+                        out.write("HTTP/1.1 100 Continue\r\n\r\n".getBytes("UTF-8"));
+                        out.flush();
+                    }
+                    c.setSoTimeout(30000);
+                    body = new byte[contentLength];
+                    int off = 0;
+                    while (off < contentLength) {
+                        int r = in.read(body, off, contentLength - off);
+                        if (r < 0) break;
+                        off += r;
+                    }
+                    if (off != contentLength) err = "incomplete";
+                } catch (Exception e) {
+                    err = "read_failed";
+                }
+            }
+            String json = err.isEmpty() ? installPushedApk(body) : "{\"ok\":false,\"error\":\"" + err + "\"}";
+            byte[] jb = json.getBytes("UTF-8");
+            String head = "HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\n"
+                    + "Content-Length: " + jb.length + "\r\nConnection: close\r\n\r\n";
+            out.write(head.getBytes("UTF-8"));
+            out.write(jb);
+            out.flush();
+            return;
+        }
 
         if ("/version".equals(path)) {
             android.content.pm.PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
@@ -813,12 +994,62 @@ public class ReceiverActivity extends Activity {
             out.write(body);
             out.flush();
         } else {
-            byte[] body = "Beamling HTTP server. GET /version /Beamling.apk /sleep /wake".getBytes("UTF-8");
+            byte[] body = "Beamling HTTP server. GET /version /Beamling.apk /sleep /wake; POST /install (raw APK)".getBytes("UTF-8");
             String head = "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\n"
                     + "Content-Length: " + body.length + "\r\nConnection: close\r\n\r\n";
             out.write(head.getBytes("UTF-8"));
             out.write(body);
             out.flush();
+        }
+    }
+
+    /** 接收手机端推送的 APK：校验后写入 cache 并调起系统安装器（需在投影仪上确认安装） */
+    private String installPushedApk(byte[] apk) {
+        try {
+            if (apk == null || apk.length < 1024) return "{\"ok\":false,\"error\":\"bad_apk\"}";
+            File f = UpdateProvider.apkFile(this);
+            FileOutputStream fos = new FileOutputStream(f);
+            fos.write(apk);
+            fos.close();
+
+            PackageManager pm = getPackageManager();
+            PackageInfo arch = pm.getPackageArchiveInfo(f.getAbsolutePath(), 0);
+            if (arch == null) return "{\"ok\":false,\"error\":\"bad_apk\"}";
+            if (!getPackageName().equals(arch.packageName)) return "{\"ok\":false,\"error\":\"wrong_package\"}";
+            int myVer = pm.getPackageInfo(getPackageName(), 0).versionCode;
+            if (arch.versionCode <= myVer) {
+                return "{\"ok\":false,\"error\":\"not_newer\",\"receiverVersionCode\":" + myVer
+                        + ",\"pushedVersionCode\":" + arch.versionCode + "}";
+            }
+            // 签名一致性预检：不同签名无法覆盖安装，提前给出可读错误
+            try {
+                PackageInfo a2 = pm.getPackageArchiveInfo(f.getAbsolutePath(), PackageManager.GET_SIGNATURES);
+                PackageInfo m2 = pm.getPackageInfo(getPackageName(), PackageManager.GET_SIGNATURES);
+                if (a2 != null && a2.signatures != null && a2.signatures.length > 0
+                        && m2.signatures != null && m2.signatures.length > 0
+                        && !a2.signatures[0].toCharsString().equals(m2.signatures[0].toCharsString())) {
+                    return "{\"ok\":false,\"error\":\"signature_mismatch\"}";
+                }
+            } catch (Throwable ignore) { }
+
+            runOnUiThread(new Runnable() {
+                @Override public void run() {
+                    try {
+                        Uri apkUri = Uri.parse("content://" + UpdateProvider.AUTHORITY + "/update.apk");
+                        Intent it = new Intent(Intent.ACTION_VIEW);
+                        it.setDataAndType(apkUri, "application/vnd.android.package-archive");
+                        it.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+                        startActivity(it);
+                    } catch (Exception e) {
+                        Log.w(TAG, "launch installer failed", e);
+                    }
+                }
+            });
+            Log.i(TAG, "pushed apk accepted, installer launched: v" + arch.versionCode);
+            return "{\"ok\":true,\"mode\":\"prompt\",\"versionCode\":" + arch.versionCode + "}";
+        } catch (Exception e) {
+            Log.w(TAG, "install pushed apk failed", e);
+            return "{\"ok\":false,\"error\":\"install_failed\"}";
         }
     }
 
@@ -964,9 +1195,7 @@ public class ReceiverActivity extends Activity {
     // ---------- TCP 接收 ----------
     private void acceptLoop() {
         try {
-            serverSocket = new ServerSocket();
-            serverSocket.setReuseAddress(true);
-            serverSocket.bind(new InetSocketAddress(PORT));
+            serverSocket = bindServer(PORT, "cast");
             showWaiting(null);
             while (running) {
                 final Socket s = serverSocket.accept();
@@ -988,10 +1217,18 @@ public class ReceiverActivity extends Activity {
                         try {
                             err = handleClient(s);
                         } catch (Exception e) {
-                            Log.w(TAG, "client error", e);
-                            err = e.getMessage();
-                            if (err == null || err.isEmpty()) err = e.toString();
+                            if (e instanceof SilentEnd
+                                    || (headerStage && (e instanceof EOFException
+                                        || e instanceof SocketTimeoutException))) {
+                                Log.i(TAG, "client left before handshake");
+                                err = null;
+                            } else {
+                                Log.w(TAG, "client error", e);
+                                err = e.getMessage();
+                                if (err == null || err.isEmpty()) err = e.toString();
+                            }
                         } finally {
+                            headerStage = false;
                             clientSocket = null;
                             try { s.close(); } catch (Exception ignore) { }
                             ReceiverService.releaseCastWake();
@@ -1073,11 +1310,12 @@ public class ReceiverActivity extends Activity {
 
     private String handleClient(final Socket s) throws Exception {
         s.setSoTimeout(10000); // 仅 header 阶段：10 秒内必须发来 header
+        headerStage = true;
         DataInputStream dis = new DataInputStream(new BufferedInputStream(s.getInputStream(), 1 << 20));
 
         int magic = dis.readInt();
         if (magic != MAGIC) {
-            throw new IllegalStateException("bad magic: " + Integer.toHexString(magic));
+            throw new SilentEnd(); // 非 Beamling 协议流量（端口探测/扫描）：静默忽略
         }
         int w = dis.readInt();
         int h = dis.readInt();
@@ -1123,6 +1361,7 @@ public class ReceiverActivity extends Activity {
         notePinSuccess(peerIp);
 
         // 流阶段：阻塞读 + 独立看门狗（杜绝慢网络 readFully 中途超时造成无声掉线）
+        headerStage = false;
         s.setSoTimeout(0);
 
         final VQueue vq = new VQueue(hdMode ? QUEUE_CAP_HD : QUEUE_CAP_LATENCY);

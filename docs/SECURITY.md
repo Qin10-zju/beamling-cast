@@ -10,7 +10,7 @@ does not send telemetry. This document states clearly what it does and does not 
 | Screen/audio stream (TCP 8765) | **Not encrypted.** Anyone who can sniff the LAN (e.g. shared office/guest Wi-Fi, or ARP spoofing) may read or inject traffic. Use only on networks you trust. |
 | Joining a session | 4-digit PIN shown on the receiver's waiting screen (`codecId bit2/4`). Prevents accidental connections from other devices on the LAN, **not** a strong authentication mechanism. |
 | Receiver discovery (UDP 8766) | Broadcast probe/reply containing model name, TCP port and version only. No personal data. |
-| Update channel (HTTP 8767) | Serves the receiver's own installed APK. **Plain HTTP**, no auth. Integrity relies on the Android package signature: only APKs signed with the same key can be installed as an upgrade over an existing install. SHA-256 from `/version` is an extra check, not a trust anchor. |
+| Update channel (HTTP 8767) | Serves the receiver's own installed APK, plus `GET /sleep`, `GET /wake` and `POST /install` (push an APK to the receiver). **Plain HTTP**, no auth. Integrity relies on the Android package signature: only APKs signed with the same key can be installed as an upgrade over an existing install. SHA-256 from `/version` is an extra check, not a trust anchor. |
 | Local app data | SharedPreferences: PIN (receiver), last IP/PIN/quality (sender). No logs uploaded anywhere. |
 
 ## Known weaknesses / limitations
@@ -23,10 +23,16 @@ does not send telemetry. This document states clearly what it does and does not 
    do not expose the receiver to untrusted networks. There is no global/account lockout by design.
 2. **No transport encryption/integrity**: an on-path attacker can view the screen, inject video or
    send fake feedback packets. Planned opt-in encryption is on the roadmap; it does not exist yet.
-3. **Self-update over HTTP**: a LAN attacker can replace the offered APK with another APK, but
-   Android will refuse to install it unless signed with the same private key. Keep your signing
+3. **Self-update / pushed install over HTTP**: a LAN attacker can replace the offered APK, but
+   Android will refuse to install it unless signed with the same private key. `POST /install`
+   additionally requires the same package name, a newer `versionCode` and a matching signature,
+   and the install always needs on-device confirmation (no silent install) — a LAN peer cannot
+   install arbitrary apps this way, but it can make the projector show an install prompt.
+   Anyone on the LAN can also call `/sleep` / `/wake` (availability nuisance only). Keep your signing
    keystore private. If you sideload a modded APK signed with another key you must uninstall first.
-4. **Discovery spoofing**: a rogue device can answer `BEAMLING_DISCOVER` with its own IP. The
+4. **QR code on the waiting screen** exposes the receiver's LAN IP and the APK download URL to
+   anyone who can see the screen; treat the screen as semi-public in shared spaces.
+5. **Discovery spoofing**: a rogue device can answer `BEAMLING_DISCOVER` with its own IP. The
    sender still needs the receiver's PIN; the user should verify the device name/IP before casting.
 5. **No authentication on the feedback socket**: only relevant once a session is established.
 6. **Audio capture scope**: `AudioPlaybackCapture` only captures apps that allow capture. Voicemail,
