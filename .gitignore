@@ -1,0 +1,29 @@
+# Android build output
+android/build/
+*.apk
+*.idsig
+android/.gradle/
+local.properties
+
+# Signing keys — NEVER commit these
+*.keystore
+*.jks
+keystore/
+android/beamling.keystore
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
+
+# Local runtime state
+pc/beamling-gui.json
+.beamling.stop
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

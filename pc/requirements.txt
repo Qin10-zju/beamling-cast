@@ -1,0 +1,3 @@
+# PC sender dependencies (cast.py). GUI only needs Python stdlib tkinter.
+soundcard>=0.4.0
+numpy>=1.24

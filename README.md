@@ -1,0 +1,243 @@
+<p align="center">
+  <img src="docs/images/icon-512.png" width="96" alt="Beamling icon">
+</p>
+
+<h1 align="center">Beamling</h1>
+
+<p align="center">
+  <strong>开源局域网无线投屏：手机 / Windows 电脑 → Android 投影仪 / 电视</strong><br>
+  零账号、零广告、无时长限制、不经过任何服务器 —— 一个 APK 同时是接收端和发送端。<br>
+  <sub><b>Beamling</b> = <b>beam</b>（光束）+ <b>-ling</b>（小巧）：像投影仪投在墙上的那一束小光。</sub>
+</p>
+
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT"></a>
+  <img src="https://img.shields.io/badge/Android-8.0%2B%20(API%2026)-3DDC84.svg" alt="Android 8+">
+  <img src="https://img.shields.io/badge/Windows-10%2F11-0078D6.svg" alt="Windows 10/11">
+  <img src="https://img.shields.io/badge/protocol-v3-orange.svg" alt="protocol v3">
+</p>
+
+---
+
+## 为什么做这个
+
+很多老款 Android 投影仪 / 电视盒子（例如 2019 年前后的海思方案、32 位 armv7、没有 Wi-Fi Direct 硬件）既搜不到系统无线显示，商业投屏 App 又经常带广告、时长限制或依赖云端账号。Beamling 用一条纯局域网的私有 TCP 流把屏幕和声音直接推过去：
+
+- **手机端**：`MediaProjection` 录屏 + 硬件编码（H.264/H.265）+ 系统播放内录（`AudioPlaybackCapture`，不碰麦克风），横竖屏自适应；
+- **电脑端**：`ffmpeg` 抓屏 + H.264，WASAPI 回环录音，深色图形控制台一键投屏；
+- **投影仪端**：极简硬解 + 按比例显示，4 位投屏码，单客户端，自带基于反馈通道的自适应码率与错误提示。
+
+> 状态：v0.8.0（首个公开版本，发布前由内部代号 MiniCast 更名为 Beamling）。Windows 发送端、协议回归测试与 **Android 接收端**（Android 9 投影仪：等待页、投屏码/错误提示、控制面板、1080p 带声音、反馈通道 RTT 2–27 ms / 端到端延迟约 10–30 ms）已实机验证；Android **手机发送端**的新界面与 ABR 待真机回归。详见 [CHANGELOG.md](CHANGELOG.md)。
+
+## 界面预览
+
+| Windows 控制台 · 设置 | Windows 控制台 · 投屏中 |
+|---|---|
+| ![setup](docs/images/gui-setup.png) | ![casting](docs/images/gui-casting.png) |
+
+<p align="center">
+  <img src="docs/images/android-waiting.png" width="720" alt="Android receiver waiting screen">
+  <br><sub>投影仪 / 电视接收端等待页：品牌、4 位投屏码牌、手机/电脑双端指引、机型/IP/端口/版本脚注（实机截图）</sub>
+</p>
+
+Android 手机发送端采用同一套代码绘制视觉：设备发现卡片、4 格投屏码、三档画质卡、投屏仪表盘（计时/画面/码率/声音/延迟 + 链路健康）；投影仪投屏中可按遥控器 OK 呼出控制面板（焦点高亮，默认停在「收起」）。
+
+## 特性
+
+- **单 APK 双角色**：投影仪/电视安装后选「接收端」，手机/平板安装后选「发送端」。
+- **低延迟链路**：TCP 直连 + `TCP_NODELAY`，视频/音频帧带发送端单调时钟时间戳；接收端以音频为主时钟做同步（落后 >150 ms 的视频帧不渲染）。
+- **抗卡顿设计**：接收端有界队列（低延迟 2 帧 / 高清 6 帧）只在关键帧边界整段丢帧，不破坏参考链；解码器异常自动重建并请求关键帧。
+- **反向反馈通道（协议 v3）**：接收端每 200 ms 回 36 字节状态包并即时回显心跳 —— 发送端获得真实 RTT/端到端延迟、接收队列深度、`needKey` 与错误码；手机端据此做动态码率（ABR）和快速断线提示。
+- **静止画面保活**：独立 `type 6` 心跳解决手机静止/息屏时编码器不出帧被误判断线的问题，并向后兼容旧接收端。
+- **横竖屏自适应**：旋转时复用同一个 `VirtualDisplay`（规避 Android 14+ 单次 `createVirtualDisplay` 限制），通过 `type 5` 重配置让接收端切换尺寸并重建解码器。
+- **投屏码 + 单客户端**：接收端显示 4 位投屏码，错误码/错误投屏码直接给出可读提示；第二路连接立即拒绝。
+- **即时发现**：UDP 8766 探测—单播应答（<200 ms），同时发全局广播与本机 `/24` 定向广播（多网卡 Windows 更稳）；支持手动输入 IP。
+- **自我更新**：投影仪端 HTTP 8767 提供当前 APK，手机端一键检查更新（SHA-256 校验 + 系统安装器签名校验）。
+- **零 Android 依赖**：只用 Android Framework，无 Gradle/AndroidX；PC 端仅需 `ffmpeg` 与 Python（`soundcard`、`numpy`，GUI 用标准库 `tkinter`）。
+
+## 与其他方案对比
+
+| | **Beamling** | 系统 Miracast | 商业投屏 App | scrcpy |
+|---|---|---|---|---|
+| 方向 | 手机/电脑 → 投影仪/电视 | 手机 → 电视 | 多端 | 手机 → 电脑 |
+| 老设备无 Wi-Fi Direct | **可用** | 不可用 | 多数可用 | 不适用 |
+| 声音 | 系统内录（不录麦克风） | 视设备 | 常见于付费档 | 可转发 |
+| 账号 / 云端 | 无 | 无 | 常有 | 无 |
+| 时长限制 | 无 | 无 | 常见 | 无 |
+| 需要投影仪装 App | 是（同一 APK） | 否 | 是 | 否（需 USB/ADB） |
+
+## 系统要求
+
+| 组件 | 要求 |
+|---|---|
+| 投影仪接收端 | Android 8.0+（API 26），建议 Android 9+；`armeabi-v7a` / `arm64-v8a` 均可；HEVC 硬解可选 |
+| 手机发送端 | Android 8.0+；系统内录音频需要 Android 10+ 与「录音」权限 |
+| Windows 发送端 | Windows 10/11；Python 3.9+（含 tkinter）；`ffmpeg`；`soundcard`、`numpy` |
+
+## 快速开始
+
+### 1. 投影仪 / 电视（接收端）
+
+从 [Releases](../../releases) 下载 `Beamling-*.apk`（或按下方「构建」自行编译），安装后打开 App → **作为接收端**。等待界面会显示：
+
+- 4 位投屏码（首次随机生成并保存）
+- 本机型号、IP、端口（默认 `8765`）
+- 手机 / 电脑两种连接指引
+
+### 2. 手机（发送端）
+
+安装同一个 APK → 打开 App → **作为发送端**：
+
+1. 确保手机与投影仪在同一 Wi-Fi；App 会自动发现设备（也可手动输入 IP）。
+2. 输入投影仪屏幕上的 4 位投屏码。
+3. 选择画质：**流畅**（720p / 低延迟）/ **标准**（1080p，推荐）/ **超清**（1080p 高码率）。
+4. 点「开始投屏」，按系统顺序允许：通知 → 录音（仅用于系统内录，不会打开麦克风）→ 录屏。
+5. 投屏中可查看实时码率、分辨率、声音与延迟；支持静音、最小化去播放视频、停止。
+6. 投影仪端的等待界面也可被手机端的「检查更新」访问，一键升级手机 App。
+
+> 旋转手机不会中断投屏；竖屏时画面按住长边限幅自动适配。退出投屏可点「停止投屏」或通知栏按钮。
+
+### 3. Windows 电脑（发送端）
+
+```bash
+# 1) 安装依赖（soundcard/numpy；tkinter 随 Python 安装）
+pip install -r pc/requirements.txt
+# 2) 安装 ffmpeg 并加入 PATH，或设置环境变量 BEAMLING_FFMPEG 指向 ffmpeg.exe
+# 3) 启动图形控制台
+python pc/cast_gui.py          # 或双击 pc\cast-gui.bat
+```
+
+控制台会自动探测局域网内的接收端，选设备 → 选画质 → 输入 4 位投屏码 → 开始投屏；投屏中实时显示延迟、码率、帧率、分辨率与链路健康，点「停止投屏」<0.2 s 优雅退出，关窗自动收尾。
+
+命令行同样可用：
+
+```bash
+python pc/cast.py --ip 192.168.1.50 --pin 1234 --mode hd
+python pc/cast.py --mode latency --ip auto          # 自动探测；投屏码交互输入
+python pc/cast.py --mode ultra --screen 2560x1440   # 手动指定采集分辨率
+```
+
+参数速查：`--mode latency|hd|ultra`、`--pin`、`--ip auto|IP`、`--port 8765`、`--screen auto|WxH`、`--width`、`--fps`、`--bitrate`、`--encoder auto|x264|nvenc`、`--no-audio`、`--no-feedback`、`--stats-json`、`--seconds N`、`--stop-file PATH`。也提供 `cast-hd.bat` / `cast-latency.bat` / `cast-ultra.bat`。
+
+## 画质档位
+
+| 端 | 档位 | 分辨率 | 码率 | 接收队列 |
+|---|---|---|---|---|
+| 手机 | 流畅 | 长边 ≤ 720 | H.264 4 Mbps / H.265 3 Mbps | 2 帧（低延迟） |
+| 手机 | 标准（默认） | 长边 ≤ 1080 | 9 / 6 Mbps | 6 帧（抗抖） |
+| 手机 | 超清 | 长边 ≤ 1080 | 14 / 10 Mbps | 6 帧 |
+| PC | `latency` 流畅 | 1280×720 | 4 Mbps | 2 帧 |
+| PC | `hd` 标准（默认） | 1920×1080 | 9 Mbps | 6 帧 |
+| PC | `ultra` 超清 | 1920×1080 | 14 Mbps | 6 帧 |
+
+## 工作原理一览
+
+```mermaid
+flowchart LR
+  subgraph Phone["Android 发送端（同一 APK）"]
+    MP["MediaProjection"] --> VD["VirtualDisplay"] --> VE["MediaCodec\nH.264 / H.265"]
+    AC["AudioPlaybackCapture"] --> AE["AAC-LC 192k"]
+  end
+  subgraph PC["Windows 发送端"]
+    FF["ffmpeg gdigrab"] --> X264["libx264"]
+    LB["WASAPI loopback"] --> FA["AAC-LC 192k"]
+  end
+  subgraph TV["Android 接收端（投影仪 / 电视）"]
+    RX["TCP 8765 reader"] --> VQ["VQueue\n2 / 6 帧关键帧边界丢帧"] --> VD2["MediaCodec 硬解"] --> SV["SurfaceView 按比例居中"]
+    RX --> AQ["AAC 硬解"] --> AT["AudioTrack\n音频主时钟同步"]
+    FB["反馈线程\n36B @5Hz + 心跳即时回包"] --> RX
+  end
+  VE -- "type 3 视频+pts（TCP 8765）" --> RX
+  AE -- "type 4 音频+pts" --> RX
+  X264 -- "type 3 视频+pts" --> RX
+  FA -- "type 4 音频+pts" --> RX
+  TV -. "反馈：flags/qdepth/errCode/videoAgeMs/pingEcho\n（codecId bit3 协商）" .-> Phone
+  TV -. 反馈 .-> PC
+  Phone -- "UDP 8766 BEAMLING_DISCOVER" --> TV
+  TV -- "单播应答 BEAMLING|8765|MODEL|ver" --> Phone
+  TV -- "HTTP 8767 /Beamling.apk（自更新）" --> Phone
+```
+
+协议细节（握手、帧格式、反馈包字段、心跳、探测、兼容矩阵）见 **[docs/PROTOCOL.md](docs/PROTOCOL.md)**；线程模型、关键取舍与故障行为见 **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**。
+
+## 构建
+
+### Android APK（无需 Gradle）
+
+预备：JDK 17+，Android SDK 的 `platforms;android-34` 与 `build-tools;34.0.0`。
+
+```bash
+export ANDROID_HOME=/path/to/android-sdk     # 或 ANDROID_SDK_ROOT
+export JAVA_HOME=/path/to/jdk17              # 或确保 javac/keytool 在 PATH
+bash android/build.sh                        # 产物：android/build/Beamling.apk
+```
+
+- 使用 `aapt2` 编译资源与清单 → `javac` → `d8` → 打包 → `zipalign` → `apksigner`。
+- 签名密钥：默认 `android/beamling.keystore`（不存在会自动生成）。**请勿提交到仓库**；如需指定路径：`BEAMLING_KEYSTORE=/path/to/key.keystore`。
+- 同一把密钥才能覆盖升级已安装的 App。
+
+### PC 端
+
+无需构建：`pc/cast.py`、`pc/cast_gui.py` 直接运行。依赖见 `pc/requirements.txt`，并安装 `ffmpeg`。
+
+## 测试
+
+```bash
+python tests/test_pc.py
+```
+
+`tests/mock_receiver.py` 是一个最小的接收端模拟器，`tests/test_pc.py` 用它验证 5 个场景：正常反馈会话、旧接收端（无反馈）、错误投屏码（错误码 1）、发送端关闭反馈、标准档带回环音频（需要 `soundcard`，否则自动跳过）。测试使用 ≥18765 的本地端口，避开 Windows 保留端口区间。
+
+## 已知限制
+
+- **两端都需要安装 Beamling**：它不实现系统级 Miracast / Wi-Fi Direct，因此不会出现在系统「无线显示」列表里；老设备没有 Wi-Fi Direct 时这正是可用的替代路径。
+- **不支持 DRM / 受保护内容与通话音频**：`AudioPlaybackCapture` 的系统限制。
+- **单客户端**：同一时刻只有一路投屏；第二路会被立即拒绝。
+- **安全模型**：局域网明文、4 位投屏码无尝试限速；请只在可信的家庭/办公 Wi-Fi 使用，详见 [docs/SECURITY.md](docs/SECURITY.md)。
+- **平台限制**：PC 发送端目前仅支持 Windows；PC 编码为 H.264；Android 发送端是否使用 H.265 取决于设备编码器。
+- **待机/开机**：绝大多数投影仪待机时会断开 Wi-Fi，本工具不提供网络开机（可考虑智能插座 / 红外 / HDMI-CEC 等外部方案）。
+- **版本兼容**：v0.8.0 将包名改为 `com.beamling.app`、握手魔数改为 `BLST`、发现前缀改为 `BEAMLING`，与改名前的内部 v0.6/v0.7 构建不互通；请两端都安装 v0.8.0+。
+- **真机回归**：Android 手机发送端的新界面、ABR 与旋转链路仍待真机回归；接收端已在 Android 9（armeabi-v7a）投影仪上验证。
+
+## 路线图
+
+见 [docs/ROADMAP.md](docs/ROADMAP.md)：PIN 限速、会话加密、mDNS 发现、Linux/macOS 发送端、Android TV Leanback 支持等。
+
+## 项目结构
+
+```
+android/                 Android 工程源码（无 Gradle，纯 Framework）
+  AndroidManifest.xml
+  build.sh               可移植构建脚本（JDK + Android SDK 命令行工具）
+  res/                   应用图标与通知图标
+  src/com/beamling/app/  ReceiverActivity / CastService / SenderActivity / Ui / PinView ...
+pc/
+  cast.py                Windows 发送端（采集、编码、协议、反馈）
+  cast_gui.py            深色 Canvas 控制台
+  requirements.txt       Python 依赖
+  *.bat / cast-*.bat     双击启动脚本
+tests/                   mock 接收端与协议回归测试
+docs/                    协议、架构、安全、路线图与图片
+```
+
+## 参与贡献
+
+欢迎 issue / PR；请先阅读 [CONTRIBUTING.md](CONTRIBUTING.md)。特别欢迎：真机测试报告（手机型号 / 投影仪型号 / Android 版本）、其他平台发送端、加密与 PIN 限速实现、UI 改进。
+
+## 许可证
+
+[MIT](LICENSE) © 2026 Beamling Contributors
+
+---
+
+## English overview (short)
+
+**Beamling** is an open-source LAN screen-casting tool: cast your **Android phone** or **Windows PC** screen and audio to an **Android projector / TV**. A single dependency-free APK works as both receiver and sender; a Windows console (`pc/cast_gui.py`) drives the PC side with `ffmpeg`.
+
+Highlights: timestamped A/V frames with audio-master sync, bounded queue that drops only at keyframe boundaries, camera-style feedback channel (RTT / latency / receiver queue / need-key / error codes) with adaptive bitrate on phones, heartbeats so static screens never time out, rotation that reuses a single `VirtualDisplay` (Android 14 safe), 4-digit PIN, instant UDP probe discovery, and HTTP self-update served by the receiver.
+
+Docs: [Protocol v3](docs/PROTOCOL.md) · [Architecture](docs/ARCHITECTURE.md) · [Security model](docs/SECURITY.md) · [Roadmap](docs/ROADMAP.md) · [Changelog](CHANGELOG.md).
+
+Build APK: `bash android/build.sh` (JDK 17 + Android SDK platform 34 & build-tools 34). Run PC sender: `pip install -r pc/requirements.txt`, install `ffmpeg`, then `python pc/cast_gui.py`. Tests: `python tests/test_pc.py`.
+
+License: MIT.

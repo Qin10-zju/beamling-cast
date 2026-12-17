@@ -1,0 +1,1030 @@
+package com.beamling.app;
+
+import android.Manifest;
+import android.animation.ObjectAnimator;
+import android.animation.ValueAnimator;
+import android.app.Activity;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.graphics.Color;
+import android.media.projection.MediaProjectionManager;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
+import android.provider.Settings;
+import android.text.Editable;
+import android.text.InputType;
+import android.text.TextWatcher;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.WindowManager;
+import android.view.inputmethod.EditorInfo;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.DatagramPacket;
+import java.net.DatagramSocket;
+import java.net.HttpURLConnection;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.SocketTimeoutException;
+import java.net.URL;
+import java.security.MessageDigest;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+
+/**
+ * 手机发送端（v0.8.0 全新界面）：
+ *  准备态：品牌头 → 投影仪发现/选择（探测+旧广播兼容）→ 4 格投屏码 → 三档画质卡片 → 大按钮
+ *  投屏态：脉冲状态 + 大计时 + 2×2 指标卡（画面/码率/声音/延迟）+ 链路健康 + 静音/最小化/停止
+ *  状态机：connecting（1.2s 宽限）→ connected → error/idle，杜绝“开始瞬间闪回已结束”
+ */
+public class SenderActivity extends Activity {
+    private static final int REQ_PROJECTION = 100;
+    private static final int REQ_AUDIO = 101;
+    private static final int REQ_NOTIF = 102;
+    static final int DISCOVERY_PORT = 8766;
+
+    private static final String[] Q_NAMES = {"流畅", "标准", "超清"};
+    private static final String[] Q_SHORT = {"720p · 4 Mbps", "1080p · 9 Mbps", "1080p · 14 Mbps"};
+    private static final String[] Q_TAG = {"最跟手 · 省流量", "推荐 · 清晰均衡", "极清 · 需好 WiFi"};
+    private static final String[] Q_DESC = {
+            "720p · 约 4 Mbps · 接收缓冲 2 帧（最低延迟，鼠标/滑动最跟手）",
+            "1080p · 约 9 Mbps · 接收缓冲 6 帧（抗抖动，推荐日常使用）",
+            "1080p · 约 14 Mbps · 接收缓冲 6 帧（对 WiFi 要求高，适合文字/视频）"
+    };
+
+    static final class Device {
+        final String ip, name;
+        final int port;
+        Device(String ip, String name, int port) { this.ip = ip; this.name = name; this.port = port; }
+    }
+
+    private SharedPreferences prefs;
+    private int quality = 1;
+    private String preferredIp = "";
+    private String lastPin = "";
+
+    // ---- 准备态 ----
+    private LinearLayout setupGroup, manualRow;
+    private LinearLayout deviceList;
+    private TextView searchBtn, deviceStatus, manualToggle, qualityNote, startBtn, updateBtn;
+    private EditText ipEdit;
+    private PinView pinView;
+    private LinearLayout banner;
+    private TextView bannerText;
+    private final LinearLayout[] qCards = new LinearLayout[3];
+    private final TextView[] qTitle = new TextView[3];
+    private final TextView[] qL1 = new TextView[3];
+    private final TextView[] qL2 = new TextView[3];
+
+    // ---- 投屏态 ----
+    private LinearLayout castGroup;
+    private TextView castState, castMode, castDevice, castTimer, castLink, muteBtn, minimizeBtn, stopBtn;
+    private TextView statBitrate, statAudio, statLatency;
+    private final TextView[] statLabels = new TextView[4];
+    private final TextView[] statVals = new TextView[4];
+    private View castDot, linkDot;
+    private ObjectAnimator castPulse;
+
+    // ---- 发现 ----
+    private final Map<String, Device> devices = new LinkedHashMap<String, Device>();
+    private volatile boolean discovering = false;
+    private int discoverySession = 0;
+
+    private boolean requesting = false;
+    private boolean castingUi = false;
+    private long uiStartAt = 0L;
+    private boolean askedNotif = false, askedAudio = false;
+    private boolean audioDenied = false;
+    private boolean updateBusy = false, pendingUpdate = false;
+    private Handler handler = new Handler(Looper.getMainLooper());
+    private ScrollView scroll;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        getWindow().setStatusBarColor(Color.TRANSPARENT);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
+        getWindow().setNavigationBarColor(Ui.BG);
+
+        prefs = getSharedPreferences("beamling", MODE_PRIVATE);
+        quality = prefs.getInt("quality", 1);
+        if (quality < 0 || quality > 2) quality = 1;
+        preferredIp = prefs.getString("last_ip", "");
+        lastPin = prefs.getString("last_pin", "");
+
+        FrameLayout root = new FrameLayout(this);
+        root.addView(new BackdropView(this), new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.setBackgroundColor(Color.TRANSPARENT);
+
+        LinearLayout content = Ui.col(this);
+        content.setPadding(Ui.dp(this, 22), Ui.dp(this, 30), Ui.dp(this, 22), Ui.dp(this, 28));
+
+        buildHeader(content);
+        banner = Ui.row(this);
+        banner.setGravity(Gravity.CENTER_VERTICAL);
+        bannerText = Ui.text(this, "", 13, Ui.TEXT, Ui.W_REG);
+        banner.addView(bannerText);
+        banner.setVisibility(View.GONE);
+        content.addView(banner, Ui.mt(this, 16));
+
+        buildSetup(content);
+        buildCast(content);
+
+        scroll.addView(content);
+        root.addView(scroll, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        setContentView(root);
+
+        refreshQualityUi();
+        castPulse = ObjectAnimator.ofFloat(castDot, "alpha", 1f, 0.25f);
+        castPulse.setDuration(850);
+        castPulse.setRepeatMode(ValueAnimator.REVERSE);
+        castPulse.setRepeatCount(ValueAnimator.INFINITE);
+
+        if (CastService.active) {
+            enterCastingUi();
+        } else {
+            if (!onWifi()) showBanner("未连接 WiFi：请先连接投影仪所在的同一 WiFi", false);
+            startDiscovery();
+        }
+    }
+
+    private String versionName() {
+        try { return getPackageManager().getPackageInfo(getPackageName(), 0).versionName; }
+        catch (Exception e) { return "?"; }
+    }
+
+    // ================= 头部 =================
+    private void buildHeader(LinearLayout parent) {
+        LinearLayout brand = Ui.row(this);
+        TextView logo = Ui.text(this, "B", 14, Color.WHITE, Ui.W_BOLD);
+        logo.setGravity(Gravity.CENTER);
+        logo.setBackground(Ui.gradient(this, Ui.ACCENT, Ui.ACCENT2, 9));
+        brand.addView(logo, new LinearLayout.LayoutParams(Ui.dp(this, 26), Ui.dp(this, 26)));
+        TextView bn = Ui.text(this, "Beamling", 15, 0xFFD7E2F5, Ui.W_MED);
+        bn.setLetterSpacing(0.02f);
+        LinearLayout.LayoutParams bnlp = Ui.lp(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        bnlp.leftMargin = Ui.dp(this, 9);
+        brand.addView(bn, bnlp);
+        brand.addView(new View(this), Ui.lpWeight(0, 1f));
+
+        updateBtn = Ui.text(this, "检查更新", 12, 0xFF9DBBFF, Ui.W_MED);
+        updateBtn.setPadding(Ui.dp(this, 12), Ui.dp(this, 7), Ui.dp(this, 12), Ui.dp(this, 7));
+        updateBtn.setBackground(Ui.ripple(this, Ui.round(this, Ui.ACCENT_TINT, 100), 100, 0x33FFFFFF));
+        updateBtn.setClickable(true);
+        updateBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { checkUpdate(); }
+        });
+        brand.addView(updateBtn);
+        parent.addView(brand);
+
+        TextView title = Ui.text(this, "投屏到投影仪", 27, Ui.TEXT, Ui.W_BOLD);
+        title.setLetterSpacing(-0.01f);
+        parent.addView(title, Ui.mt(this, 18));
+        TextView sub = Ui.text(this, "同一 WiFi 自动发现 · 局域网直连 · 不经过服务器", 12.5f, Ui.SUB, Ui.W_REG);
+        parent.addView(sub, Ui.mt(this, 6));
+    }
+
+    private void showBanner(String msg, boolean error) {
+        banner.setBackground(Ui.roundStroke(this, error ? Ui.DANGER_BG : 0xFF111C2E, 14, 1,
+                error ? Ui.DANGER_STROKE : Ui.STROKE));
+        banner.setPadding(Ui.dp(this, 14), Ui.dp(this, 11), Ui.dp(this, 14), Ui.dp(this, 11));
+        bannerText.setTextColor(error ? 0xFFFCA5A5 : 0xFFB7C4D8);
+        bannerText.setText(msg);
+        banner.setVisibility(View.VISIBLE);
+    }
+
+    private void hideBanner() {
+        banner.setVisibility(View.GONE);
+    }
+
+    // ================= 准备态 =================
+    private void buildSetup(LinearLayout parent) {
+        setupGroup = Ui.col(this);
+        parent.addView(setupGroup, Ui.mt(this, 18));
+
+        // ---- 设备卡片 ----
+        LinearLayout devCard = Ui.card(this);
+        LinearLayout devHead = Ui.row(this);
+        devHead.addView(Ui.label(this, "投影仪"));
+        devHead.addView(new View(this), Ui.lpWeight(0, 1f));
+        searchBtn = Ui.text(this, "搜索中…", 12, 0xFF9DBBFF, Ui.W_MED);
+        searchBtn.setPadding(Ui.dp(this, 12), Ui.dp(this, 6), Ui.dp(this, 12), Ui.dp(this, 6));
+        searchBtn.setBackground(Ui.ripple(this, Ui.round(this, Ui.ACCENT_TINT, 100), 100, 0x33FFFFFF));
+        searchBtn.setClickable(true);
+        searchBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { startDiscovery(); }
+        });
+        devHead.addView(searchBtn);
+        devCard.addView(devHead);
+
+        deviceList = Ui.col(this);
+        devCard.addView(deviceList, Ui.mt(this, 12));
+
+        deviceStatus = Ui.text(this, "正在同一 WiFi 下搜索投影仪…", 12, Ui.SUB, Ui.W_REG);
+        devCard.addView(deviceStatus, Ui.mt(this, 8));
+
+        manualToggle = Ui.text(this, "找不到？手动输入 IP 地址", 12.5f, 0xFF8AB4FF, Ui.W_MED);
+        manualToggle.setPadding(0, Ui.dp(this, 10), 0, Ui.dp(this, 4));
+        manualToggle.setClickable(true);
+        manualToggle.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                manualRow.setVisibility(View.VISIBLE);
+                ipEdit.requestFocus();
+            }
+        });
+        devCard.addView(manualToggle);
+
+        manualRow = Ui.col(this);
+        manualRow.setVisibility(View.GONE);
+        ipEdit = new EditText(this);
+        ipEdit.setHint("投影仪 IP，例如 192.168.1.50");
+        ipEdit.setHintTextColor(Ui.MUTED);
+        ipEdit.setTextColor(Ui.TEXT);
+        ipEdit.setTextSize(15);
+        ipEdit.setSingleLine(true);
+        ipEdit.setImeOptions(EditorInfo.IME_ACTION_DONE);
+        ipEdit.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        ipEdit.setPadding(Ui.dp(this, 14), Ui.dp(this, 12), Ui.dp(this, 14), Ui.dp(this, 12));
+        ipEdit.setBackground(Ui.roundStroke(this, Ui.CARD2, 13, 1, Ui.STROKE));
+        ipEdit.setText(preferredIp);
+        ipEdit.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) { }
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) { }
+            @Override public void afterTextChanged(Editable s) {
+                prefs.edit().putString("last_ip", s.toString().trim()).apply();
+            }
+        });
+        manualRow.addView(ipEdit, Ui.mt(this, 10));
+        devCard.addView(manualRow);
+        setupGroup.addView(devCard);
+
+        // ---- 投屏码卡片 ----
+        LinearLayout pinCard = Ui.card(this);
+        LinearLayout pinHead = Ui.row(this);
+        pinHead.addView(Ui.label(this, "投屏码"));
+        pinHead.addView(new View(this), Ui.lpWeight(0, 1f));
+        TextView pinTip = Ui.text(this, "投影仪屏幕上的 4 位数字", 11.5f, Ui.MUTED, Ui.W_REG);
+        pinHead.addView(pinTip);
+        pinCard.addView(pinHead);
+
+        pinView = new PinView(this);
+        pinView.setPin(lastPin);
+        pinView.setListener(new PinView.Listener() {
+            @Override public void onPinChanged(String pin) {
+                prefs.edit().putString("last_pin", pin).apply();
+                if (pinView.isError()) pinView.setError(false);
+                if (banner.getVisibility() == View.VISIBLE) hideBanner();
+            }
+            @Override public void onPinComplete(String pin) {
+                prefs.edit().putString("last_pin", pin).apply();
+            }
+        });
+        pinCard.addView(pinView, Ui.mt(this, 12));
+        setupGroup.addView(pinCard, Ui.mt(this, 14));
+
+        // ---- 画质卡片 ----
+        LinearLayout qCard = Ui.card(this);
+        qCard.addView(Ui.label(this, "画质"));
+        LinearLayout qRow = Ui.row(this);
+        qRow.setGravity(Gravity.TOP);
+        for (int i = 0; i < 3; i++) {
+            final int idx = i;
+            LinearLayout c = Ui.col(this);
+            c.setPadding(Ui.dp(this, 12), Ui.dp(this, 13), Ui.dp(this, 12), Ui.dp(this, 13));
+            c.setMinimumHeight(Ui.dp(this, 104));
+            c.setClickable(true);
+            c.setFocusable(true);
+            qTitle[i] = Ui.text(this, Q_NAMES[i], 14.5f, Ui.TEXT, Ui.W_BOLD);
+            qL1[i] = Ui.text(this, Q_SHORT[i], 11.5f, Ui.SUB, Ui.W_MED);
+            qL2[i] = Ui.text(this, Q_TAG[i], 10.5f, Ui.MUTED, Ui.W_REG);
+            c.addView(qTitle[i]);
+            c.addView(qL1[i], Ui.mt(this, 7));
+            c.addView(qL2[i], Ui.mt(this, 4));
+            c.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    quality = idx;
+                    prefs.edit().putInt("quality", idx).apply();
+                    refreshQualityUi();
+                }
+            });
+            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+            if (i > 0) clp.leftMargin = Ui.dp(this, 8);
+            qRow.addView(c, clp);
+            qCards[i] = c;
+        }
+        qCard.addView(qRow, Ui.mt(this, 12));
+        qualityNote = Ui.text(this, "", 12, Ui.SUB, Ui.W_REG);
+        qCard.addView(qualityNote, Ui.mt(this, 11));
+        setupGroup.addView(qCard, Ui.mt(this, 14));
+
+        // ---- 主按钮 ----
+        startBtn = Ui.primaryButton(this, "开始投屏");
+        startBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                if (!requesting) startCast();
+            }
+        });
+        setupGroup.addView(startBtn, Ui.mt(this, 20));
+
+        TextView trust = Ui.text(this, "只在你家局域网直连，不经过任何服务器 · 无时长限制", 11.5f, Ui.MUTED, Ui.W_REG);
+        trust.setGravity(Gravity.CENTER);
+        setupGroup.addView(trust, Ui.mt(this, 12));
+
+        TextView foot = Ui.text(this, "Beamling v" + versionName() + " · 开源免费", 11, 0xFF4B5A70, Ui.W_REG);
+        foot.setGravity(Gravity.CENTER);
+        setupGroup.addView(foot, Ui.mt(this, 22));
+    }
+
+    private void refreshQualityUi() {
+        for (int i = 0; i < 3; i++) {
+            boolean sel = i == quality;
+            qCards[i].setBackground(sel
+                    ? Ui.gradientV(this, 0xFF1C2E52, 0xFF14223A, 16, 1.8f, Ui.ACCENT)
+                    : Ui.roundStroke(this, Ui.CARD2, 16, 1, Ui.STROKE_SOFT));
+            qTitle[i].setTextColor(sel ? Color.WHITE : 0xFFCBD5E1);
+            qL1[i].setTextColor(sel ? 0xFFBBD3FF : Ui.SUB);
+            qL2[i].setTextColor(sel ? 0xFF8FB0E8 : Ui.MUTED);
+        }
+        qualityNote.setText("当前「" + Q_NAMES[quality] + "」：" + Q_DESC[quality]);
+    }
+
+    // ================= 投屏态 =================
+    private void buildCast(LinearLayout parent) {
+        castGroup = Ui.col(this);
+        castGroup.setVisibility(View.GONE);
+        parent.addView(castGroup, Ui.mt(this, 18));
+
+        LinearLayout hero = Ui.card(this);
+        LinearLayout head = Ui.row(this);
+        castDot = Ui.dot(this, Ui.OK, 9);
+        head.addView(castDot);
+        castState = Ui.text(this, "投屏中", 14, Ui.OK, Ui.W_MED);
+        LinearLayout.LayoutParams cslp = Ui.lp(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        cslp.leftMargin = Ui.dp(this, 8);
+        head.addView(castState, cslp);
+        head.addView(new View(this), Ui.lpWeight(0, 1f));
+        castMode = Ui.pill(this, "标准", 11, 0xFF9DBBFF, Ui.ACCENT_TINT);
+        head.addView(castMode);
+        hero.addView(head);
+
+        castDevice = Ui.text(this, "", 12.5f, Ui.SUB, Ui.W_REG);
+        hero.addView(castDevice, Ui.mt(this, 10));
+
+        castTimer = Ui.text(this, "00:00", 46, Ui.TEXT, Ui.W_LIGHT);
+        castTimer.setLetterSpacing(0.03f);
+        hero.addView(castTimer, Ui.mt(this, 8));
+
+        LinearLayout grid1 = Ui.row(this);
+        LinearLayout grid2 = Ui.row(this);
+        grid2.setPadding(0, Ui.dp(this, 10), 0, 0);
+        LinearLayout c0 = statCell(0, "画面");
+        LinearLayout c1 = statCell(1, "实时码率");
+        LinearLayout c2 = statCell(2, "声音");
+        LinearLayout c3 = statCell(3, "端到端延迟");
+        LinearLayout.LayoutParams a = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        LinearLayout.LayoutParams b = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        b.leftMargin = Ui.dp(this, 10);
+        LinearLayout.LayoutParams c = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        LinearLayout.LayoutParams d = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        d.leftMargin = Ui.dp(this, 10);
+        grid1.addView(c0, a);
+        grid1.addView(c1, b);
+        grid2.addView(c2, c);
+        grid2.addView(c3, d);
+        hero.addView(grid1, Ui.mt(this, 14));
+        hero.addView(grid2);
+
+        LinearLayout linkRow = Ui.row(this);
+        linkDot = Ui.dot(this, Ui.OK, 7);
+        linkRow.addView(linkDot);
+        castLink = Ui.text(this, "连接稳定", 12, Ui.SUB, Ui.W_REG);
+        LinearLayout.LayoutParams cllp = Ui.lp(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        cllp.leftMargin = Ui.dp(this, 8);
+        linkRow.addView(castLink, cllp);
+        hero.addView(linkRow, Ui.mt(this, 14));
+        castGroup.addView(hero);
+
+        LinearLayout ctrlRow = Ui.row(this);
+        muteBtn = Ui.secondaryButton(this, "静音", Ui.TEXT);
+        muteBtn.setVisibility(View.GONE);
+        muteBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                CastService.muted = !CastService.muted;
+                refreshCastUi();
+            }
+        });
+        minimizeBtn = Ui.secondaryButton(this, "最小化 · 去播放视频", Ui.TEXT);
+        minimizeBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { moveTaskToBack(true); }
+        });
+        LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        ctrlRow.addView(muteBtn, mlp);
+        LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        nlp.leftMargin = Ui.dp(this, 10);
+        ctrlRow.addView(minimizeBtn, nlp);
+        castGroup.addView(ctrlRow, Ui.mt(this, 14));
+
+        stopBtn = Ui.dangerButton(this, "停止投屏");
+        stopBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { stopCast(); }
+        });
+        castGroup.addView(stopBtn, Ui.mt(this, 10));
+
+        TextView hint = Ui.text(this, "切到后台或锁屏后投屏继续运行 · 可从通知栏随时停止", 11.5f, Ui.MUTED, Ui.W_REG);
+        hint.setGravity(Gravity.CENTER);
+        castGroup.addView(hint, Ui.mt(this, 12));
+    }
+
+    private LinearLayout statCell(int idx, String label) {
+        LinearLayout cell = Ui.col(this);
+        cell.setBackground(Ui.roundStroke(this, Ui.CARD2, 16, 1, Ui.STROKE_SOFT));
+        int p = Ui.dp(this, 14);
+        cell.setPadding(p, p, p, p);
+        TextView l = Ui.text(this, label, 11, Ui.MUTED, Ui.W_MED);
+        l.setLetterSpacing(0.05f);
+        TextView v = Ui.text(this, "—", 19, Ui.TEXT, Ui.W_MED);
+        cell.addView(l);
+        cell.addView(v, Ui.mt(this, 6));
+        statLabels[idx] = l;
+        statVals[idx] = v;
+        return cell;
+    }
+
+    private void enterCastingUi() {
+        castingUi = true;
+        uiStartAt = SystemClock.uptimeMillis();
+        hideBanner();
+        setupGroup.setVisibility(View.GONE);
+        castGroup.setVisibility(View.VISIBLE);
+        castPulse.start();
+        refreshCastUi();
+        scroll.post(new Runnable() {
+            @Override public void run() { scroll.scrollTo(0, 0); }
+        });
+    }
+
+    private void showSetupUi() {
+        castingUi = false;
+        castPulse.cancel();
+        castDot.setAlpha(1f);
+        castGroup.setVisibility(View.GONE);
+        setupGroup.setVisibility(View.VISIBLE);
+        handler.removeCallbacks(ticker);
+        searchBtn.setText(devices.isEmpty() ? "搜索" : "重新搜索");
+        if (devices.isEmpty() && manualRow.getVisibility() != View.VISIBLE) {
+            manualRow.setVisibility(View.VISIBLE);
+        }
+        scroll.post(new Runnable() {
+            @Override public void run() { scroll.scrollTo(0, 0); }
+        });
+    }
+
+    private final Runnable ticker = new Runnable() {
+        @Override
+        public void run() {
+            if (!castingUi) return;
+            long now = SystemClock.uptimeMillis();
+            if (!CastService.active) {
+                if (CastService.lastError == null && now - uiStartAt < 1500) {
+                    handler.postDelayed(this, 200);
+                    return;
+                }
+                String err = CastService.lastError;
+                showSetupUi();
+                startBtn.setText("重新连接");
+                if (err != null && !err.isEmpty()) {
+                    boolean pinErr = err.contains("投屏码");
+                    if (pinErr) pinView.setError(true);
+                    showBanner(err, true);
+                } else {
+                    showBanner("投屏已结束", false);
+                }
+                return;
+            }
+            refreshCastUi();
+            handler.postDelayed(this, 250);
+        }
+    };
+
+    private void refreshCastUi() {
+        if (!castingUi) return;
+        boolean connected = CastService.active && CastService.connected;
+        if (!connected) {
+            castState.setText("正在连接投影仪…");
+            castState.setTextColor(0xFF9DBBFF);
+            castDot.setBackground(Ui.round(this, Ui.ACCENT, 100));
+            castMode.setText(Q_NAMES[quality]);
+            castDevice.setText(targetLabel());
+            castTimer.setText("00:00");
+            statLabels[0].setText("画面");
+            statVals[0].setText("—");
+            statVals[1].setText("—");
+            statVals[2].setText("—");
+            statVals[3].setText("—");
+            muteBtn.setVisibility(View.GONE);
+            linkDot.setBackground(Ui.round(this, Ui.ACCENT, 100));
+            castLink.setText("正在建立投屏通道…");
+            return;
+        }
+        castState.setText("投屏中");
+        castState.setTextColor(Ui.OK);
+        castDot.setBackground(Ui.round(this, Ui.OK, 100));
+        castMode.setText(Q_NAMES[quality] + " · " + (CastService.curHevc ? "H.265" : "H.264"));
+        castDevice.setText(targetLabel());
+        long sec = Math.max(0, (System.currentTimeMillis() - CastService.startedAt) / 1000);
+        castTimer.setText(String.format(Locale.US, "%02d:%02d", sec / 60, sec % 60));
+
+        statLabels[0].setText("画面 · " + (CastService.curHevc ? "H.265" : "H.264"));
+        statVals[0].setText(CastService.curW + "×" + CastService.curH);
+        statVals[1].setText(String.format(Locale.US, "%.1f Mbps", CastService.curBitrate / 1000000.0));
+        boolean audio = CastService.curAudio;
+        statVals[2].setText(!audio ? "无声" : (CastService.muted ? "已静音" : "带声音"));
+        if (muteBtn != null) {
+            muteBtn.setVisibility(audio ? View.VISIBLE : View.GONE);
+            muteBtn.setText(CastService.muted ? "取消静音" : "静音");
+        }
+        if (!CastService.curFeedback) {
+            statVals[3].setText("—");
+            linkDot.setBackground(Ui.round(this, Ui.WARN, 100));
+            castLink.setText("已连接 · 接收端为旧版，无实时反馈");
+        } else if (CastService.curLatencyMs < 0) {
+            statVals[3].setText("静止");
+            linkDot.setBackground(Ui.round(this, Ui.OK, 100));
+            castLink.setText("连接稳定 · 画面静止时不计延迟");
+        } else {
+            int lat = CastService.curLatencyMs;
+            statVals[3].setText(lat + " ms");
+            if (lat > 350 || CastService.curRxQueue > 5) {
+                linkDot.setBackground(Ui.round(this, Ui.WARN, 100));
+                castLink.setText("网络偏慢 · 正在自动降低码率");
+            } else if (lat < 130) {
+                linkDot.setBackground(Ui.round(this, Ui.OK, 100));
+                castLink.setText("连接优秀 · 画面流畅跟手");
+            } else {
+                linkDot.setBackground(Ui.round(this, Ui.CYAN, 100));
+                castLink.setText("连接良好 · 延迟正常");
+            }
+        }
+    }
+
+    private String targetLabel() {
+        String ip = getTargetIp();
+        String name = prefs.getString("last_name", "");
+        if (name != null && !name.isEmpty() && ip.equals(preferredIp)) return name + " · " + ip + ":8765";
+        return ip + ":8765";
+    }
+
+    // ================= 发现 =================
+    private String getTargetIp() {
+        String man = ipEdit != null ? ipEdit.getText().toString().trim() : "";
+        return man;
+    }
+
+    private boolean onWifi() {
+        try {
+            ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm == null) return true;
+            Network n = cm.getActiveNetwork();
+            if (n == null) return false;
+            NetworkCapabilities nc = cm.getNetworkCapabilities(n);
+            return nc != null && nc.hasTransport(NetworkCapabilities.TRANSPORT_WIFI);
+        } catch (Exception e) {
+            return true;
+        }
+    }
+
+    private void startDiscovery() {
+        if (discovering) return;
+        if (CastService.active) return;
+        discovering = true;
+        final int session = ++discoverySession;
+        final String preferred = getTargetIp();
+        devices.clear();
+        rebuildDeviceList();
+        deviceStatus.setText("正在搜索同一 WiFi 下的投影仪…");
+        searchBtn.setText("搜索中…");
+        searchBtn.setAlpha(0.6f);
+
+        new Thread(new Runnable() {
+            @Override public void run() {
+                DatagramSocket ds = null;
+                long foundAt = 0L;
+                try {
+                    ds = new DatagramSocket(null);
+                    ds.setReuseAddress(true);
+                    try {
+                        ds.bind(new InetSocketAddress(DISCOVERY_PORT));
+                        ds.setBroadcast(true);
+                    } catch (Exception be) {
+                        try { ds.close(); } catch (Exception ignore) { }
+                        ds = new DatagramSocket();
+                        ds.setBroadcast(true);
+                    }
+                    ds.setSoTimeout(160);
+                    byte[] probe = ("BEAMLING_DISCOVER|v" + versionName()).getBytes("UTF-8");
+                    long end = System.currentTimeMillis() + 3200;
+                    long nextProbe = 0;
+                    while (System.currentTimeMillis() < end && discovering && session == discoverySession) {
+                        long now = System.currentTimeMillis();
+                        if (now >= nextProbe) {
+                            try {
+                                ds.send(new DatagramPacket(probe, probe.length,
+                                        InetAddress.getByName("255.255.255.255"), DISCOVERY_PORT));
+                            } catch (Exception ignore) { }
+                            nextProbe = now + 520;
+                        }
+                        if (foundAt > 0 && now - foundAt > 800) break;
+                        DatagramPacket p = new DatagramPacket(new byte[512], 512);
+                        try {
+                            ds.receive(p);
+                        } catch (SocketTimeoutException te) {
+                            continue;
+                        } catch (Exception re) {
+                            break;
+                        }
+                        String msg = new String(p.getData(), 0, p.getLength(), "UTF-8");
+                        if (msg.startsWith("BEAMLING|")) {
+                            String[] parts = msg.split("\\|");
+                            if (parts.length >= 2) {
+                                int port = 8765;
+                                try { port = Integer.parseInt(parts[1].trim()); } catch (Exception ignore) { }
+                                String name = parts.length >= 3 && !parts[2].trim().isEmpty()
+                                        ? parts[2].trim() : "投影仪";
+                                final Device dev = new Device(p.getAddress().getHostAddress(), name, port);
+                                if (foundAt == 0) foundAt = System.currentTimeMillis();
+                                runOnUiThread(new Runnable() {
+                                    @Override public void run() {
+                                        if (session != discoverySession) return;
+                                        onDeviceFound(dev, preferred);
+                                    }
+                                });
+                            }
+                        }
+                    }
+                } catch (Exception ignore) {
+                } finally {
+                    try { if (ds != null) ds.close(); } catch (Exception ignore) { }
+                    discovering = false;
+                    runOnUiThread(new Runnable() {
+                        @Override public void run() {
+                            if (session != discoverySession) return;
+                            searchBtn.setText(devices.isEmpty() ? "重新搜索" : "重新搜索");
+                            searchBtn.setAlpha(1f);
+                            if (devices.isEmpty()) {
+                                deviceStatus.setText("未发现投影仪 · 确认等待界面已打开，或手动输入 IP 地址");
+                                manualRow.setVisibility(View.VISIBLE);
+                                rebuildDeviceList();
+                            } else {
+                                deviceStatus.setText("已发现 " + devices.size() + " 台 · 点选可切换");
+                            }
+                        }
+                    });
+                }
+            }
+        }, "discovery").start();
+    }
+
+    private void onDeviceFound(Device d, String preferredIpSnapshot) {
+        if (devices.containsKey(d.ip)) return;
+        devices.put(d.ip, d);
+        String cur = getTargetIp();
+        // 只在目标为空（首次使用）时自动选中；已有手动/IP 记忆则不覆盖用户输入
+        if (cur.isEmpty()) {
+            selectDevice(d, true);
+        } else {
+            rebuildDeviceList();
+        }
+        deviceStatus.setText("已发现 " + devices.size() + " 台 · 点选可切换");
+        manualToggle.setText("没有找到？手动输入 IP 地址");
+        if (devices.size() > 0) manualRow.setVisibility(View.GONE);
+    }
+
+    private void selectDevice(Device d, boolean silent) {
+        ipEdit.setText(d.ip);
+        preferredIp = d.ip;
+        prefs.edit().putString("last_ip", d.ip).putString("last_name", d.name).apply();
+        rebuildDeviceList();
+        if (!silent) hideBanner();
+    }
+
+    private void rebuildDeviceList() {
+        deviceList.removeAllViews();
+        if (devices.isEmpty()) {
+            return;
+        }
+        String cur = getTargetIp();
+        List<Device> list = new ArrayList<Device>(devices.values());
+        for (int i = 0; i < list.size(); i++) {
+            final Device d = list.get(i);
+            boolean sel = d.ip.equals(cur);
+            LinearLayout row = Ui.row(this);
+            row.setPadding(Ui.dp(this, 13), Ui.dp(this, 11), Ui.dp(this, 13), Ui.dp(this, 11));
+            row.setBackground(sel
+                    ? Ui.roundStroke(this, 0xFF172947, 15, 1.6f, Ui.ACCENT)
+                    : Ui.roundStroke(this, Ui.CARD2, 15, 1, Ui.STROKE_SOFT));
+            row.setClickable(true);
+            row.setFocusable(true);
+            row.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) { selectDevice(d, false); }
+            });
+
+            TextView radio = Ui.text(this, sel ? "●" : "○", 15, sel ? Ui.ACCENT : Ui.MUTED, Ui.W_REG);
+            row.addView(radio);
+            LinearLayout texts = Ui.col(this);
+            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+            tlp.leftMargin = Ui.dp(this, 10);
+            texts.addView(Ui.text(this, d.name, 14.5f, Ui.TEXT, Ui.W_MED));
+            texts.addView(Ui.text(this, d.ip + " · 端口 " + d.port, 11.5f, Ui.SUB, Ui.W_REG), Ui.mt(this, 3));
+            row.addView(texts, tlp);
+
+            TextView tag = Ui.pill(this, sel ? "已选择" : "选择", 10.5f,
+                    sel ? 0xFF9DBBFF : Ui.MUTED, sel ? Ui.ACCENT_TINT : 0x14182436);
+            row.addView(tag);
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            if (i > 0) rlp.topMargin = Ui.dp(this, 8);
+            deviceList.addView(row, rlp);
+        }
+    }
+
+    // ================= 权限与投屏启动 =================
+    private void startCast() {
+        final String ip = getTargetIp();
+        final String pin = pinView.getPin();
+        if (ip.isEmpty()) {
+            showBanner("请先选择投影仪；没搜到时点「手动输入 IP 地址」填写投影仪 IP", true);
+            manualRow.setVisibility(View.VISIBLE);
+            scroll.post(new Runnable() {
+                @Override public void run() { scroll.smoothScrollTo(0, 0); }
+            });
+            return;
+        }
+        if (pin.length() != 4) {
+            pinView.setError(true);
+            pinView.focusInput();
+            showBanner("请输入投影仪屏幕上显示的 4 位投屏码", true);
+            return;
+        }
+        if (CastService.active) {
+            enterCastingUi();
+            return;
+        }
+        prefs.edit().putString("last_ip", ip).putString("last_pin", pin).apply();
+
+        if (Build.VERSION.SDK_INT >= 33 && !askedNotif
+                && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
+            askedNotif = true;
+            requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, REQ_NOTIF);
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= 29 && !askedAudio
+                && checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            askedAudio = true;
+            showBanner("系统将询问「录音」权限：仅用于内录投屏声音，不会打开麦克风", false);
+            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_AUDIO);
+            return;
+        }
+        requestProjection(ip, pin);
+    }
+
+    private void requestProjection(String ip, String pin) {
+        try {
+            requesting = true;
+            startBtn.setText("请在系统弹窗中允许录屏…");
+            startBtn.setAlpha(0.72f);
+            MediaProjectionManager mpm = (MediaProjectionManager) getSystemService(Context.MEDIA_PROJECTION_SERVICE);
+            startActivityForResult(mpm.createScreenCaptureIntent(), REQ_PROJECTION);
+        } catch (Exception e) {
+            restoreStartBtn();
+            showBanner("无法请求录屏权限：" + e, true);
+        }
+    }
+
+    private void restoreStartBtn() {
+        requesting = false;
+        startBtn.setText("开始投屏");
+        startBtn.setAlpha(1f);
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQ_AUDIO) {
+            boolean granted = grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED;
+            audioDenied = !granted;
+            if (granted) hideBanner();
+            else showBanner("未授权录音：将以无声方式投屏（仅系统内录，不会打开麦克风）", false);
+        }
+        // 无论是否授予都继续下一步（权限被拒只影响对应能力，不阻断投屏）
+        startCast();
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != REQ_PROJECTION) return;
+        restoreStartBtn();
+        if (resultCode == RESULT_OK && data != null) {
+            String ip = getTargetIp();
+            String pinStr = pinView.getPin();
+            int pinVal = 0;
+            try { pinVal = Integer.parseInt(pinStr); } catch (Exception ignore) { }
+            Device d = devices.get(ip);
+            int port = d != null ? d.port : 8765;
+            Intent svc = new Intent(this, CastService.class);
+            svc.putExtra("code", resultCode);
+            svc.putExtra("data", data);
+            svc.putExtra("ip", ip);
+            svc.putExtra("port", port);
+            svc.putExtra("quality", quality);
+            svc.putExtra("pin", pinVal);
+            try {
+                if (Build.VERSION.SDK_INT >= 26) startForegroundService(svc);
+                else startService(svc);
+            } catch (Exception e) {
+                showBanner("启动投屏服务失败：" + e.getMessage(), true);
+                return;
+            }
+            enterCastingUi();
+        } else {
+            showBanner("已取消录屏授权，未开始投屏", false);
+        }
+    }
+
+    private void stopCast() {
+        CastService.lastError = null;
+        try { stopService(new Intent(this, CastService.class)); } catch (Exception ignore) { }
+        // 让 UI 立即响应；服务线程稍后完成释放
+        CastService.active = false;
+        CastService.connected = false;
+        showSetupUi();
+        startBtn.setText("开始投屏");
+        showBanner("已停止投屏", false);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (CastService.active) {
+            if (!castingUi) enterCastingUi();
+            handler.removeCallbacks(ticker);
+            handler.post(ticker);
+        } else if (castingUi) {
+            handler.removeCallbacks(ticker);
+            handler.post(ticker);
+        }
+        if (pendingUpdate && !updateBusy) {
+            if (Build.VERSION.SDK_INT < 26 || getPackageManager().canRequestPackageInstalls()) {
+                pendingUpdate = false;
+                checkUpdate();
+            }
+        }
+    }
+
+    @Override
+    protected void onPause() {
+        handler.removeCallbacks(ticker);
+        super.onPause();
+    }
+
+    // ================= 自更新（投影仪 8767） =================
+    private void checkUpdate() {
+        if (updateBusy) return;
+        final String ip = getTargetIp();
+        if (ip.isEmpty()) {
+            showBanner("请先选择投影仪或填写 IP，再检查更新", true);
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= 26 && !getPackageManager().canRequestPackageInstalls()) {
+            pendingUpdate = true;
+            showBanner("请允许 Beamling「安装未知应用」，返回后自动继续检查更新", false);
+            try {
+                Intent si = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:" + getPackageName()));
+                si.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(si);
+            } catch (Exception e) {
+                showBanner("无法打开安装权限设置：" + e.getMessage(), true);
+            }
+            return;
+        }
+        updateBusy = true;
+        showBanner("正在检查更新（" + ip + ":8767）…", false);
+        new Thread(new Runnable() {
+            @Override public void run() {
+                try {
+                    final int myVer = getPackageManager().getPackageInfo(getPackageName(), 0).versionCode;
+                    String base = "http://" + ip + ":8767";
+                    JSONObject o = new JSONObject(httpGetString(base + "/version"));
+                    final int ver = o.optInt("versionCode", 0);
+                    String verName = o.optString("versionName", "?");
+                    String sha = o.optString("sha256", "");
+                    if (ver <= myVer) {
+                        runOnUiOnUiThread("已是最新版本（本机 v" + versionName() + "）", false);
+                        return;
+                    }
+                    runOnUiOnUiThread("发现新版本 v" + verName + "，正在从投影仪下载…", false);
+                    byte[] data = httpGetBytes(base + "/Beamling.apk");
+                    if (sha.length() > 0 && !sha.equalsIgnoreCase(sha256Hex(data))) {
+                        runOnUiOnUiThread("更新包校验失败（SHA-256 不符），已放弃", true);
+                        return;
+                    }
+                    final File out = UpdateProvider.apkFile(SenderActivity.this);
+                    FileOutputStream fos = new FileOutputStream(out);
+                    fos.write(data);
+                    fos.close();
+                    runOnUiOnUiThread("下载并校验完成，正在调起系统安装…", false);
+                    runOnUiThread(new Runnable() {
+                        @Override public void run() {
+                            Uri apkUri = Uri.parse("content://" + UpdateProvider.AUTHORITY + "/update.apk");
+                            Intent it = new Intent(Intent.ACTION_VIEW);
+                            it.setDataAndType(apkUri, "application/vnd.android.package-archive");
+                            it.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+                            try { startActivity(it); }
+                            catch (Exception e) { showBanner("无法调起安装器：" + e.getMessage(), true); }
+                        }
+                    });
+                } catch (Exception e) {
+                    runOnUiOnUiThread("检查更新失败：" + e.getMessage(), true);
+                } finally {
+                    updateBusy = false;
+                }
+            }
+        }, "update-check").start();
+    }
+
+    private void runOnUiOnUiThread(final String msg, final boolean error) {
+        runOnUiThread(new Runnable() {
+            @Override public void run() { showBanner(msg, error); }
+        });
+    }
+
+    private static String httpGetString(String url) throws IOException {
+        return new String(httpGetBytes(url), "UTF-8");
+    }
+
+    private static byte[] httpGetBytes(String url) throws IOException {
+        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+        c.setConnectTimeout(4000);
+        c.setReadTimeout(20000);
+        try {
+            int code = c.getResponseCode();
+            if (code != 200) throw new IOException("HTTP " + code);
+            InputStream in = c.getInputStream();
+            ByteArrayOutputStream bo = new ByteArrayOutputStream();
+            byte[] buf = new byte[16384];
+            int n;
+            while ((n = in.read(buf)) > 0) bo.write(buf, 0, n);
+            in.close();
+            return bo.toByteArray();
+        } finally {
+            c.disconnect();
+        }
+    }
+
+    private static String sha256Hex(byte[] data) throws Exception {
+        MessageDigest md = MessageDigest.getInstance("SHA-256");
+        byte[] d = md.digest(data);
+        StringBuilder sb = new StringBuilder(d.length * 2);
+        for (byte x : d) sb.append(String.format("%02x", x));
+        return sb.toString();
+    }
+
+    @Override
+    protected void onDestroy() {
+        discovering = false;
+        discoverySession++;
+        handler.removeCallbacks(ticker);
+        if (castPulse != null) castPulse.cancel();
+        super.onDestroy();
+    }
+}

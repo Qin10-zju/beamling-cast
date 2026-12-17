@@ -1,0 +1,50 @@
+# Security Model
+
+Beamling is designed for a **trusted home/office LAN**. It has no accounts, no cloud service and
+does not send telemetry. This document states clearly what it does and does not protect.
+
+## Trust boundaries
+
+| Asset | Protection |
+|---|---|
+| Screen/audio stream (TCP 8765) | **Not encrypted.** Anyone who can sniff the LAN (e.g. shared office/guest Wi-Fi, or ARP spoofing) may read or inject traffic. Use only on networks you trust. |
+| Joining a session | 4-digit PIN shown on the receiver's waiting screen (`codecId bit2/4`). Prevents accidental connections from other devices on the LAN, **not** a strong authentication mechanism. |
+| Receiver discovery (UDP 8766) | Broadcast probe/reply containing model name, TCP port and version only. No personal data. |
+| Update channel (HTTP 8767) | Serves the receiver's own installed APK. **Plain HTTP**, no auth. Integrity relies on the Android package signature: only APKs signed with the same key can be installed as an upgrade over an existing install. SHA-256 from `/version` is an extra check, not a trust anchor. |
+| Local app data | SharedPreferences: PIN (receiver), last IP/PIN/quality (sender). No logs uploaded anywhere. |
+
+## Known weaknesses / limitations
+
+1. **PIN brute force**: a LAN attacker can attempt PINs without rate limiting (10,000 combinations,
+   each attempt requires a TCP handshake and header). Mitigation is a roadmap item (rate limit /
+   lockout); until then avoid running the receiver on untrusted networks.
+2. **No transport encryption/integrity**: an on-path attacker can view the screen, inject video or
+   send fake feedback packets. Planned opt-in encryption is on the roadmap; it does not exist yet.
+3. **Self-update over HTTP**: a LAN attacker can replace the offered APK with another APK, but
+   Android will refuse to install it unless signed with the same private key. Keep your signing
+   keystore private. If you sideload a modded APK signed with another key you must uninstall first.
+4. **Discovery spoofing**: a rogue device can answer `BEAMLING_DISCOVER` with its own IP. The
+   sender still needs the receiver's PIN; the user should verify the device name/IP before casting.
+5. **No authentication on the feedback socket**: only relevant once a session is established.
+6. **Audio capture scope**: `AudioPlaybackCapture` only captures apps that allow capture. Voicemail,
+   phone calls and DRM-protected playback are excluded by Android. The app never opens the
+   microphone; the `RECORD_AUDIO` permission is required by the platform for playback capture and is
+   used for nothing else.
+
+## Permissions (Android app)
+
+| Permission | Reason |
+|---|---|
+| `INTERNET`, `ACCESS_NETWORK_STATE`, `ACCESS_WIFI_STATE` | LAN sockets; Wi-Fi state hint before discovery |
+| `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_MEDIA_PROJECTION` | Keep screen capture alive while the app is backgrounded (Android 14+ requires the typed permission) |
+| `RECORD_AUDIO` | **Only** for `AudioPlaybackCapture` system audio capture (Android 10+). Declining results in silent casting; the app never records from the microphone |
+| `POST_NOTIFICATIONS` | Show the ongoing casting notification with a Stop action (Android 13+); declining does not block casting |
+| `REQUEST_INSTALL_PACKAGES` | Self-update: hand the downloaded APK to the system installer |
+
+## Safe usage checklist
+
+- Use Beamling on a WPA2/WPA3 home Wi-Fi or trusted office LAN only.
+- Do not forward ports 8765/8766/8767 to the internet.
+- Keep the projector's waiting screen visible only when you intend to cast.
+- Builds published by the maintainers are signed with a fixed key; verify download hashes from the
+  release page if you obtain APKs outside GitHub Releases.
