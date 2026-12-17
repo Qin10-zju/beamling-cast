@@ -33,7 +33,7 @@
 - **电脑端**：`ffmpeg` 抓屏 + H.264，WASAPI 回环录音，深色图形控制台一键投屏；
 - **投影仪端**：极简硬解 + 按比例显示，4 位投屏码，单客户端，自带基于反馈通道的自适应码率与错误提示。
 
-> 状态：v0.8.2（首个公开版本 v0.8.0 由内部代号 MiniCast 更名为 Beamling）。Windows 发送端、协议回归测试与 **Android 接收端**（Android 9 投影仪：等待页、投屏码/错误提示、控制面板、1080p 带声音、反馈通道 RTT 2–27 ms / 端到端延迟约 10–30 ms；v0.8.1 新增待机/唤醒与待机自动亮屏；v0.8.2 新增 PIN 失败限速锁定）已实机验证；Android **手机发送端**的新界面与 ABR 待真机回归。详见 [CHANGELOG.md](CHANGELOG.md)。
+> 状态：v0.8.3（首个公开版本 v0.8.0 由内部代号 MiniCast 更名为 Beamling）。Windows 发送端、协议回归测试与 **Android 接收端**（Android 9 投影仪：等待页、投屏码/错误提示、控制面板、1080p 带声音、反馈通道 RTT 2–27 ms / 端到端延迟约 10–30 ms；v0.8.1 新增待机/唤醒与待机自动亮屏；v0.8.2 新增 PIN 失败限速锁定；v0.8.3 手机端新增投影仪待机/唤醒）已实机验证；Android **手机发送端**的新界面与 ABR 待真机回归。详见 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 界面预览
 
@@ -59,7 +59,7 @@ Android 手机发送端采用同一套代码绘制视觉：设备发现卡片、
 - **投屏码 + 单客户端**：接收端显示 4 位投屏码，错误码/错误投屏码直接给出可读提示；第二路连接立即拒绝。
 - **即时发现**：UDP 8766 探测—单播应答（<200 ms），同时发全局广播与本机 `/24` 定向广播（多网卡 Windows 更稳）；支持手动输入 IP。
 - **自我更新**：投影仪端 HTTP 8767 提供当前 APK，手机端一键检查更新（SHA-256 校验 + 系统安装器签名校验）。
-- **待机与唤醒（可选，接收端 v0.8.1）**：控制台「待机 / 唤醒」按钮或 `pc/projector_ctl.py` 通过 HTTP 8767 控制投影仪轻休眠；在支持 `lightsleep` 的机型上待机仍保留 Wi-Fi，投屏连接会自动点亮屏幕（详见下文「投影仪待机与唤醒」）。
+- **待机与唤醒（可选，接收端 v0.8.1 / 手机端 v0.8.3）**：手机 App 准备页「投影仪电源」卡片的「让投影仪待机 / 唤醒投影仪」、控制台「待机 / 唤醒」按钮或 `pc/projector_ctl.py` 通过 HTTP 8767 控制投影仪轻休眠；在支持 `lightsleep` 的机型上待机仍保留 Wi-Fi，投屏连接会自动点亮屏幕（详见下文「投影仪待机与唤醒」）。
 - **零 Android 依赖**：只用 Android Framework，无 Gradle/AndroidX；PC 端仅需 `ffmpeg` 与 Python（`soundcard`、`numpy`，GUI 用标准库 `tkinter`）。
 
 ## 与其他方案对比
@@ -139,7 +139,8 @@ python pc/projector_ctl.py --ip 192.168.1.50 wake    # 点亮屏幕并回到接�
 
 1. **让待机保持联网**：部分海思/创维方案把 `persist.sys.suspend.mode`（及 `setting_standby_mode`）设为 `lightsleep` 后，息屏只关背光并挂起，Wi-Fi/ADB 仍在线（默认 `shutdown` 则是真关机，网络断开）。这通常需要 root/adb，且不是所有机型都支持。
 2. **允许接收端待机存活**：有些厂商在息屏时会强制停止第三方应用（即使前台服务）；可把 APK 作为系统应用安装（`/system/priv-app` 或 `/system/app`，manifest 加 `android:persistent="true"`，必要时加入厂商白名单）。普通安装无法绕过厂商强杀，此时待机后只保留「唤醒/投屏」不受影响。
-3. **授权待机控制**：在投影仪上激活设备管理（`adb shell dpm set-active-admin com.beamling.app/.BeamlingAdminReceiver`，或系统设置 → 设备管理器；部分 TV 系统需存在 `android.software.device_admin` 特性）。之后 PC 控制台「待机」会调用 `lockNow()` 进入系统休眠；若接收端是拥有 `DEVICE_POWER` 的特权系统应用则直接调用 `goToSleep()`。
+3. **授权待机控制**：在投影仪上激活设备管理（`adb shell dpm set-active-admin com.beamling.app/.BeamlingAdminReceiver`，或系统设置 → 设备管理器；部分 TV 系统需存在 `android.software.device_admin` 特性）。之后手机 App「让投影仪待机」或 PC 控制台「待机」会调用 `lockNow()` 进入系统休眠；若接收端是拥有 `DEVICE_POWER` 的特权系统应用则直接调用 `goToSleep()`。
+4. **在哪控制**：手机端打开 Beamling 发送页（选好投影仪或填了 IP 后）→ 页面底部「投影仪电源」卡片 → 「让投影仪待机 / 唤醒投影仪」；PC 端为控制台标题旁按钮或 `pc/projector_ctl.py`。
 
 不支持该机制的投影仪不受影响：投屏、声音、反馈与自更新等全部功能照常，只是不能通过软件进入待机或从待机唤醒（仍用遥控器/智能插座）。
 

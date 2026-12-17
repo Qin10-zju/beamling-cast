@@ -57,7 +57,7 @@ import java.util.Map;
 
 /**
  * 手机发送端（v0.8.0 全新界面）：
- *  准备态：品牌头 → 投影仪发现/选择（探测+旧广播兼容）→ 4 格投屏码 → 三档画质卡片 → 大按钮
+ *  准备态：品牌头 → 投影仪发现/选择（探测+旧广播兼容）→ 4 格投屏码 → 三档画质卡片 → 大按钮 → 投影仪电源卡（待机/唤醒，HTTP 8767）
  *  投屏态：脉冲状态 + 大计时 + 2×2 指标卡（画面/码率/声音/延迟）+ 链路健康 + 静音/最小化/停止
  *  状态机：connecting（1.2s 宽限）→ connected → error/idle，杜绝“开始瞬间闪回已结束”
  */
@@ -91,6 +91,8 @@ public class SenderActivity extends Activity {
     private LinearLayout setupGroup, manualRow;
     private LinearLayout deviceList;
     private TextView searchBtn, deviceStatus, manualToggle, qualityNote, startBtn, updateBtn;
+    private TextView powerSleepBtn, powerWakeBtn;
+    private volatile boolean powerBusy = false;
     private EditText ipEdit;
     private PinView pinView;
     private LinearLayout banner;
@@ -358,6 +360,36 @@ public class SenderActivity extends Activity {
         TextView trust = Ui.text(this, "只在你家局域网直连，不经过任何服务器 · 无时长限制", 11.5f, Ui.MUTED, Ui.W_REG);
         trust.setGravity(Gravity.CENTER);
         setupGroup.addView(trust, Ui.mt(this, 12));
+
+        // ---- 投影仪电源（HTTP 8767 /sleep /wake，同 PC 控制台） ----
+        LinearLayout pwrCard = Ui.card(this);
+        LinearLayout pwrHead = Ui.row(this);
+        pwrHead.addView(Ui.label(this, "投影仪电源"));
+        pwrHead.addView(new View(this), Ui.lpWeight(0, 1f));
+        pwrHead.addView(Ui.text(this, "HTTP 8767", 11, Ui.MUTED, Ui.W_REG));
+        pwrCard.addView(pwrHead);
+
+        LinearLayout pwrRow = Ui.row(this);
+        powerSleepBtn = Ui.secondaryButton(this, "让投影仪待机", Ui.TEXT);
+        powerWakeBtn = Ui.secondaryButton(this, "唤醒投影仪", Ui.TEXT);
+        powerSleepBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { projectorPower("sleep"); }
+        });
+        powerWakeBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { projectorPower("wake"); }
+        });
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        pwrRow.addView(powerSleepBtn, slp);
+        LinearLayout.LayoutParams wlp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        wlp.leftMargin = Ui.dp(this, 10);
+        pwrRow.addView(powerWakeBtn, wlp);
+        pwrCard.addView(pwrRow, Ui.mt(this, 12));
+
+        TextView pwrTip = Ui.text(this,
+                "待机会关屏但保持 Wi‑Fi 在线（需机型轻休眠 + 设备管理，投影仪已装支持版），开播时自动亮屏唤醒",
+                11.5f, Ui.MUTED, Ui.W_REG);
+        pwrCard.addView(pwrTip, Ui.mt(this, 10));
+        setupGroup.addView(pwrCard, Ui.mt(this, 14));
 
         TextView foot = Ui.text(this, "Beamling v" + versionName() + " · 开源免费", 11, 0xFF4B5A70, Ui.W_REG);
         foot.setGravity(Gravity.CENTER);
@@ -980,6 +1012,64 @@ public class SenderActivity extends Activity {
                 }
             }
         }, "update-check").start();
+    }
+
+    // ================= 投影仪电源：待机 / 唤醒（HTTP 8767） =================
+    private void projectorPower(final String action) {
+        if (powerBusy) return;
+        final String ip = getTargetIp();
+        if (ip.isEmpty()) {
+            showBanner("请先选择投影仪或填写 IP，再控制电源", true);
+            return;
+        }
+        powerBusy = true;
+        final boolean sleep = "sleep".equals(action);
+        powerSleepBtn.setAlpha(0.55f);
+        powerWakeBtn.setAlpha(0.55f);
+        showBanner(sleep ? "正在让投影仪进入轻休眠…" : "正在唤醒投影仪…", false);
+        new Thread(new Runnable() {
+            @Override public void run() {
+                try {
+                    String body = httpGetString("http://" + ip + ":8767/" + action);
+                    boolean ok = body != null && body.replace(" ", "").contains("\"ok\":true");
+                    if (ok) {
+                        runOnUiOnUiThread(sleep
+                                ? "投影仪已进入轻休眠（Wi‑Fi 保持在线，再投屏会自动点亮）"
+                                : "已发送唤醒，投影仪屏幕即将点亮并回到接收界面", false);
+                    } else {
+                        String err = "";
+                        try { err = new JSONObject(body).optString("error", ""); } catch (Exception ignore) { }
+                        runOnUiOnUiThread(powerError(err), true);
+                    }
+                } catch (Exception e) {
+                    runOnUiOnUiThread("无法控制投影仪电源：" + friendlyPowerNetError(e), true);
+                } finally {
+                    powerBusy = false;
+                    runOnUiThread(new Runnable() {
+                        @Override public void run() {
+                            powerSleepBtn.setAlpha(1f);
+                            powerWakeBtn.setAlpha(1f);
+                        }
+                    });
+                }
+            }
+        }, "projector-power").start();
+    }
+
+    private static String friendlyPowerNetError(Exception e) {
+        String m = e.getMessage() == null ? "" : e.getMessage();
+        if (e instanceof SocketTimeoutException || m.contains("timed out")) return "投影仪无响应（可能已关机或不在同一 WiFi）";
+        return m.isEmpty() ? e.getClass().getSimpleName() : m;
+    }
+
+    private static String powerError(String code) {
+        if ("no_permission".equals(code)) {
+            return "投影仪未开启轻休眠或未激活设备管理，无法软件待机（仍可用遥控器）";
+        }
+        if ("sleep_failed".equals(code)) {
+            return "投影仪进入待机失败（机型可能不支持轻休眠）";
+        }
+        return "投影仪未允许该操作" + (code.isEmpty() ? "" : "（" + code + "）");
     }
 
     private void runOnUiOnUiThread(final String msg, final boolean error) {
