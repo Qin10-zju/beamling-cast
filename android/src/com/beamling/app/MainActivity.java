@@ -17,6 +17,35 @@ import android.widget.TextView;
 /** 入口：品牌启动页，选择本机角色（投影仪接收端 / 手机发送端） */
 public class MainActivity extends Activity {
 
+    private View firstRole;
+
+    private boolean isTvLike() {
+        try {
+            if (!getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_TOUCHSCREEN)
+                    || getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_TELEVISION)
+                    || getPackageManager().hasSystemFeature("android.software.leanback")
+                    || (getResources().getConfiguration().uiMode
+                        & android.content.res.Configuration.UI_MODE_TYPE_MASK)
+                        == android.content.res.Configuration.UI_MODE_TYPE_TELEVISION) {
+                return true;
+            }
+        } catch (Exception ignore) { }
+        return false;
+    }
+
+    @Override
+    public boolean onKeyDown(int keyCode, android.view.KeyEvent event) {
+        // 焦点落在不可点击的 ScrollView/根容器上时，OK 先把焦点交给第一张角色卡（不直接触发）
+        View cur = getCurrentFocus();
+        if ((keyCode == android.view.KeyEvent.KEYCODE_DPAD_CENTER
+                || keyCode == android.view.KeyEvent.KEYCODE_ENTER)
+                && firstRole != null && (cur == null || !cur.isClickable())) {
+            firstRole.requestFocus();
+            return true;
+        }
+        return super.onKeyDown(keyCode, event);
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -31,9 +60,15 @@ public class MainActivity extends Activity {
         sv.setFillViewport(true);
         sv.setBackgroundColor(Color.TRANSPARENT);
 
+        // 宽屏（横屏 / TV）居中限宽，避免角色卡被拉成超宽横条
+        FrameLayout holder = new FrameLayout(this);
         LinearLayout content = Ui.col(this);
-        int padH = Ui.dp(this, 26);
-        content.setPadding(padH, Ui.dp(this, 44), padH, Ui.dp(this, 28));
+        int screenW = getResources().getDisplayMetrics().widthPixels;
+        int contentW = Math.min(screenW, Ui.dp(this, 560));
+        int padH = Ui.dp(this, 22);
+        content.setPadding(padH, Ui.dp(this, 36), padH, Ui.dp(this, 28));
+        holder.addView(content, new FrameLayout.LayoutParams(contentW, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP | Gravity.CENTER_HORIZONTAL));
 
         // 品牌头
         LinearLayout brand = Ui.row(this);
@@ -53,18 +88,19 @@ public class MainActivity extends Activity {
         content.addView(brand);
 
         // Hero 文案
-        TextView title = Ui.text(this, "把手机或电脑的屏幕\n投到眼前这块大屏", 27, Ui.TEXT, Ui.W_BOLD);
+        TextView title = Ui.text(this, "把手机或电脑的屏幕\n投到眼前这块大屏", 25, Ui.TEXT, Ui.W_BOLD);
         title.setLineSpacing(Ui.dp(this, 6), 1f);
         content.addView(title, Ui.mt(this, 30));
         TextView sub = Ui.text(this, "开源免费 · 无时长限制 · 视频声音同步 · 全程只在你家局域网", 13, Ui.SUB, Ui.W_REG);
         content.addView(sub, Ui.mt(this, 10));
 
         // 角色卡
-        content.addView(roleCard(
+        firstRole = roleCard(
                 "收", "作为接收端（投影仪 / 电视）",
                 "在这台设备上等待投屏：显示 4 位投屏码，手机或电脑输入即可连接。",
                 "打开接收端", Ui.ACCENT, Ui.ACCENT2,
-                ReceiverActivity.class), Ui.mt(this, 28));
+                ReceiverActivity.class);
+        content.addView(firstRole, Ui.mt(this, 26));
 
         content.addView(roleCard(
                 "发", "作为发送端（手机 / 平板）",
@@ -89,10 +125,19 @@ public class MainActivity extends Activity {
         foot.setGravity(Gravity.CENTER);
         content.addView(foot, Ui.mt(this, 24));
 
-        sv.addView(content);
+        sv.addView(holder, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         root.addView(sv, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         setContentView(root);
+        // 电视/投影仪（遥控器环境）默认聚焦第一张角色卡，按 OK 即可进入接收端
+        if (isTvLike()) {
+            root.post(new Runnable() {
+                @Override public void run() {
+                    if (firstRole != null) firstRole.requestFocus();
+                }
+            });
+        }
     }
 
     private View feature(String head, String desc) {
@@ -108,13 +153,14 @@ public class MainActivity extends Activity {
     private View roleCard(String glyph, String title, String desc, String action,
                           int c1, int c2, final Class<?> target) {
         LinearLayout card = Ui.col(this);
-        int p = Ui.dp(this, 18);
+        int p = Ui.dp(this, 16);
         card.setPadding(p, p, p, p);
         Drawable normal = Ui.roundStroke(this, Ui.CARD_TOP, 20, 1, Ui.STROKE_SOFT);
         Drawable focused = Ui.roundStroke(this, 0xFF172A4A, 20, 2, Ui.ACCENT);
         card.setBackground(Ui.focusable(normal, focused));
         card.setClickable(true);
         card.setFocusable(true);
+        card.setFocusableInTouchMode(true); // TV 盒ROM 默认处于 touch mode，需此项才能启动即聚焦
         card.setElevation(Ui.dp(this, 2));
 
         LinearLayout top = Ui.row(this);
@@ -125,16 +171,16 @@ public class MainActivity extends Activity {
         LinearLayout texts = Ui.col(this);
         LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
         tlp.leftMargin = Ui.dp(this, 13);
-        texts.addView(Ui.text(this, title, 17, Ui.TEXT, Ui.W_BOLD));
+        texts.addView(Ui.text(this, title, 16.5f, Ui.TEXT, Ui.W_BOLD));
         texts.addView(Ui.text(this, desc, 12, Ui.SUB, Ui.W_REG), Ui.mt(this, 4));
         top.addView(texts, tlp);
         card.addView(top);
 
         LinearLayout bottom = Ui.row(this);
-        bottom.addView(new View(this), Ui.lpWeight(0, 1f));
+        bottom.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
         TextView act = Ui.text(this, action + "  ›", 13.5f, 0xFF9DBBFF, Ui.W_MED);
         bottom.addView(act);
-        card.addView(bottom, Ui.mt(this, 14));
+        card.addView(bottom, Ui.mt(this, 12));
 
         card.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {

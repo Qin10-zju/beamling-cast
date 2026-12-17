@@ -141,7 +141,7 @@ bytes data[len]
 
 | 请求 | 响应 |
 |---|---|
-| `GET /version` | `200 application/json`：`{"versionCode":21,"versionName":"0.9.0","size":<bytes>,"sha256":"<64hex>"}`（取自接收端已安装 APK；SHA-256 进程内缓存） |
+| `GET /version` | `200 application/json`：`{"versionCode":22,"versionName":"0.9.1","size":<bytes>,"sha256":"<64hex>"}`（取自接收端已安装 APK；SHA-256 进程内缓存） |
 | `GET /Beamling.apk` | `200 application/vnd.android.package-archive`，完整 APK 字节 |
 | `GET /sleep` | `200 application/json`：`{"ok":true}` 或 `{"ok":false,"error":"no_permission"}`；先回包，随后 `goToSleep()`（需 `DEVICE_POWER`）或 `DevicePolicyManager.lockNow()`（需设备管理激活）让设备进入系统休眠/待机 |
 | `GET /wake` | `200 application/json`：`{"ok":true}`；点亮屏幕 30 秒并拉起接收界面（不建立投屏会话） |

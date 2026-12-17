@@ -56,7 +56,7 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * 手机发送端（v0.8.0 全新界面）：
+ * 手机发送端（v0.9.1 界面）：
  *  准备态：品牌头 → 投影仪发现/选择（探测+旧广播兼容）→ 4 格投屏码 → 三档画质卡片 → 大按钮 → 投影仪电源卡（待机/唤醒，HTTP 8767）
  *  投屏态：脉冲状态 + 大计时 + 2×2 指标卡（画面/码率/声音/延迟）+ 链路健康 + 静音/最小化/停止
  *  状态机：connecting（1.2s 宽限）→ connected → error/idle，杜绝“开始瞬间闪回已结束”
@@ -69,6 +69,7 @@ public class SenderActivity extends Activity {
 
     private static final String[] Q_NAMES = {"流畅", "标准", "超清"};
     private static final String[] Q_SHORT = {"720p · 4 Mbps", "1080p · 9 Mbps", "1080p · 14 Mbps"};
+    private static final String[] Q_SEG = {"720p · 4M", "1080p · 9M", "1080p · 14M"};
     private static final String[] Q_TAG = {"最跟手 · 省流量", "推荐 · 清晰均衡", "极清 · 需好 WiFi"};
     private static final String[] Q_DESC = {
             "720p · 约 4 Mbps · 接收缓冲 2 帧（最低延迟，鼠标/滑动最跟手）",
@@ -102,7 +103,6 @@ public class SenderActivity extends Activity {
     private final LinearLayout[] qCards = new LinearLayout[3];
     private final TextView[] qTitle = new TextView[3];
     private final TextView[] qL1 = new TextView[3];
-    private final TextView[] qL2 = new TextView[3];
 
     // ---- 投屏态 ----
     private LinearLayout castGroup;
@@ -148,8 +148,14 @@ public class SenderActivity extends Activity {
         scroll.setFillViewport(true);
         scroll.setBackgroundColor(Color.TRANSPARENT);
 
+        // 宽屏（横屏手机 / 平板 / 电视）居中限宽，避免卡片与按钮被拉得又宽又空
+        FrameLayout holder = new FrameLayout(this);
         LinearLayout content = Ui.col(this);
-        content.setPadding(Ui.dp(this, 22), Ui.dp(this, 30), Ui.dp(this, 22), Ui.dp(this, 28));
+        int screenW = getResources().getDisplayMetrics().widthPixels;
+        int contentW = Math.min(screenW, Ui.dp(this, 560));
+        content.setPadding(Ui.dp(this, 20), Ui.dp(this, 22), Ui.dp(this, 20), Ui.dp(this, 36));
+        holder.addView(content, new FrameLayout.LayoutParams(contentW, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP | Gravity.CENTER_HORIZONTAL));
 
         buildHeader(content);
         banner = Ui.row(this);
@@ -162,7 +168,8 @@ public class SenderActivity extends Activity {
         buildSetup(content);
         buildCast(content);
 
-        scroll.addView(content);
+        scroll.addView(holder, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         root.addView(scroll, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         setContentView(root);
@@ -192,7 +199,7 @@ public class SenderActivity extends Activity {
         TextView logo = Ui.text(this, "B", 14, Color.WHITE, Ui.W_BOLD);
         logo.setGravity(Gravity.CENTER);
         logo.setBackground(Ui.gradient(this, Ui.ACCENT, Ui.ACCENT2, 9));
-        brand.addView(logo, new LinearLayout.LayoutParams(Ui.dp(this, 26), Ui.dp(this, 26)));
+        brand.addView(logo, new LinearLayout.LayoutParams(Ui.dp(this, 28), Ui.dp(this, 28)));
         TextView bn = Ui.text(this, "Beamling", 15, 0xFFD7E2F5, Ui.W_MED);
         bn.setLetterSpacing(0.02f);
         LinearLayout.LayoutParams bnlp = Ui.lp(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -201,7 +208,7 @@ public class SenderActivity extends Activity {
         brand.addView(new View(this), Ui.lpWeight(0, 1f));
 
         updateBtn = Ui.text(this, "检查更新", 12, 0xFF9DBBFF, Ui.W_MED);
-        updateBtn.setPadding(Ui.dp(this, 12), Ui.dp(this, 7), Ui.dp(this, 12), Ui.dp(this, 7));
+        updateBtn.setPadding(Ui.dp(this, 11), Ui.dp(this, 6), Ui.dp(this, 11), Ui.dp(this, 6));
         updateBtn.setBackground(Ui.ripple(this, Ui.round(this, Ui.ACCENT_TINT, 100), 100, 0x33FFFFFF));
         updateBtn.setClickable(true);
         updateBtn.setOnClickListener(new View.OnClickListener() {
@@ -210,11 +217,11 @@ public class SenderActivity extends Activity {
         brand.addView(updateBtn);
         parent.addView(brand);
 
-        TextView title = Ui.text(this, "投屏到投影仪", 27, Ui.TEXT, Ui.W_BOLD);
+        TextView title = Ui.text(this, "投屏到投影仪", 24, Ui.TEXT, Ui.W_BOLD);
         title.setLetterSpacing(-0.01f);
-        parent.addView(title, Ui.mt(this, 18));
-        TextView sub = Ui.text(this, "同一 WiFi 自动发现 · 局域网直连 · 不经过服务器", 12.5f, Ui.SUB, Ui.W_REG);
-        parent.addView(sub, Ui.mt(this, 6));
+        parent.addView(title, Ui.mt(this, 16));
+        TextView sub = Ui.text(this, "同一 WiFi 自动发现 · 局域网直连 · 不经过服务器", 12, Ui.SUB, Ui.W_REG);
+        parent.addView(sub, Ui.mt(this, 5));
     }
 
     private void showBanner(String msg, boolean error) {
@@ -233,7 +240,7 @@ public class SenderActivity extends Activity {
     // ================= 准备态 =================
     private void buildSetup(LinearLayout parent) {
         setupGroup = Ui.col(this);
-        parent.addView(setupGroup, Ui.mt(this, 18));
+        parent.addView(setupGroup, Ui.mt(this, 16));
 
         // ---- 设备卡片 ----
         LinearLayout devCard = Ui.card(this);
@@ -251,7 +258,7 @@ public class SenderActivity extends Activity {
         devCard.addView(devHead);
 
         deviceList = Ui.col(this);
-        devCard.addView(deviceList, Ui.mt(this, 12));
+        devCard.addView(deviceList, Ui.mt(this, 10));
 
         deviceStatus = Ui.text(this, "正在同一 WiFi 下搜索投影仪…", 12, Ui.SUB, Ui.W_REG);
         devCard.addView(deviceStatus, Ui.mt(this, 8));
@@ -277,8 +284,8 @@ public class SenderActivity extends Activity {
         ipEdit.setSingleLine(true);
         ipEdit.setImeOptions(EditorInfo.IME_ACTION_DONE);
         ipEdit.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        ipEdit.setPadding(Ui.dp(this, 14), Ui.dp(this, 12), Ui.dp(this, 14), Ui.dp(this, 12));
-        ipEdit.setBackground(Ui.roundStroke(this, Ui.CARD2, 13, 1, Ui.STROKE));
+        ipEdit.setPadding(Ui.dp(this, 14), Ui.dp(this, 11), Ui.dp(this, 14), Ui.dp(this, 11));
+        ipEdit.setBackground(Ui.roundStroke(this, Ui.CARD2, 12, 1, Ui.STROKE));
         ipEdit.setText(preferredIp);
         ipEdit.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) { }
@@ -287,7 +294,7 @@ public class SenderActivity extends Activity {
                 prefs.edit().putString("last_ip", s.toString().trim()).apply();
             }
         });
-        manualRow.addView(ipEdit, Ui.mt(this, 10));
+        manualRow.addView(ipEdit, Ui.mt(this, 8));
         devCard.addView(manualRow);
         setupGroup.addView(devCard);
 
@@ -312,27 +319,36 @@ public class SenderActivity extends Activity {
                 prefs.edit().putString("last_pin", pin).apply();
             }
         });
-        pinCard.addView(pinView, Ui.mt(this, 12));
-        setupGroup.addView(pinCard, Ui.mt(this, 14));
+        // 投屏码输入框限宽居中（宽屏不拉成长条）
+        float density = getResources().getDisplayMetrics().density;
+        int pageWdp = Math.min((int) (getResources().getDisplayMetrics().widthPixels / density), 560);
+        int innerDp = pageWdp - 40 - 32;
+        int pinWdp = Math.max(210, Math.min(300, innerDp));
+        LinearLayout.LayoutParams pinLp = new LinearLayout.LayoutParams(Ui.dp(this, pinWdp), LinearLayout.LayoutParams.WRAP_CONTENT);
+        pinLp.topMargin = Ui.dp(this, 10);
+        pinLp.gravity = Gravity.CENTER_HORIZONTAL;
+        pinCard.addView(pinView, pinLp);
+        setupGroup.addView(pinCard, Ui.mt(this, 12));
 
-        // ---- 画质卡片 ----
+        // ---- 画质卡片（3 段紧凑选择） ----
         LinearLayout qCard = Ui.card(this);
         qCard.addView(Ui.label(this, "画质"));
         LinearLayout qRow = Ui.row(this);
-        qRow.setGravity(Gravity.TOP);
+        qRow.setGravity(Gravity.CENTER);
         for (int i = 0; i < 3; i++) {
             final int idx = i;
             LinearLayout c = Ui.col(this);
-            c.setPadding(Ui.dp(this, 12), Ui.dp(this, 13), Ui.dp(this, 12), Ui.dp(this, 13));
-            c.setMinimumHeight(Ui.dp(this, 104));
+            c.setGravity(Gravity.CENTER_HORIZONTAL);
+            c.setPadding(Ui.dp(this, 5), Ui.dp(this, 11), Ui.dp(this, 5), Ui.dp(this, 11));
+            c.setMinimumHeight(Ui.dp(this, 58));
             c.setClickable(true);
             c.setFocusable(true);
-            qTitle[i] = Ui.text(this, Q_NAMES[i], 14.5f, Ui.TEXT, Ui.W_BOLD);
-            qL1[i] = Ui.text(this, Q_SHORT[i], 11.5f, Ui.SUB, Ui.W_MED);
-            qL2[i] = Ui.text(this, Q_TAG[i], 10.5f, Ui.MUTED, Ui.W_REG);
+            qTitle[i] = Ui.text(this, Q_NAMES[i], 14, Ui.TEXT, Ui.W_BOLD);
+            qTitle[i].setGravity(Gravity.CENTER);
+            qL1[i] = Ui.text(this, Q_SEG[i], 10.5f, Ui.SUB, Ui.W_REG);
+            qL1[i].setGravity(Gravity.CENTER);
             c.addView(qTitle[i]);
-            c.addView(qL1[i], Ui.mt(this, 7));
-            c.addView(qL2[i], Ui.mt(this, 4));
+            c.addView(qL1[i], Ui.mt(this, 3));
             c.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) {
                     quality = idx;
@@ -345,35 +361,37 @@ public class SenderActivity extends Activity {
             qRow.addView(c, clp);
             qCards[i] = c;
         }
-        qCard.addView(qRow, Ui.mt(this, 12));
-        qualityNote = Ui.text(this, "", 12, Ui.SUB, Ui.W_REG);
-        qCard.addView(qualityNote, Ui.mt(this, 11));
-        setupGroup.addView(qCard, Ui.mt(this, 14));
+        qCard.addView(qRow, Ui.mt(this, 10));
+        qualityNote = Ui.text(this, "", 11.5f, Ui.MUTED, Ui.W_REG);
+        qCard.addView(qualityNote, Ui.mt(this, 10));
+        setupGroup.addView(qCard, Ui.mt(this, 12));
 
         // ---- 主按钮 ----
         startBtn = Ui.primaryButton(this, "开始投屏");
+        startBtn.setTextSize(16.5f);
+        startBtn.setPadding(Ui.dp(this, 18), Ui.dp(this, 14), Ui.dp(this, 18), Ui.dp(this, 14));
         startBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 if (!requesting) startCast();
             }
         });
-        setupGroup.addView(startBtn, Ui.mt(this, 20));
+        setupGroup.addView(startBtn, Ui.mt(this, 16));
 
         TextView trust = Ui.text(this, "只在你家局域网直连，不经过任何服务器 · 无时长限制", 11.5f, Ui.MUTED, Ui.W_REG);
         trust.setGravity(Gravity.CENTER);
-        setupGroup.addView(trust, Ui.mt(this, 12));
+        setupGroup.addView(trust, Ui.mt(this, 10));
 
-        // ---- 投影仪电源（HTTP 8767 /sleep /wake，同 PC 控制台） ----
+        // ---- 投影仪电源（紧凑） ----
         LinearLayout pwrCard = Ui.card(this);
         LinearLayout pwrHead = Ui.row(this);
         pwrHead.addView(Ui.label(this, "投影仪电源"));
         pwrHead.addView(new View(this), Ui.lpWeight(0, 1f));
-        pwrHead.addView(Ui.text(this, "HTTP 8767", 11, Ui.MUTED, Ui.W_REG));
+        pwrHead.addView(Ui.text(this, "HTTP 8767", 10.5f, Ui.MUTED, Ui.W_REG));
         pwrCard.addView(pwrHead);
 
         LinearLayout pwrRow = Ui.row(this);
-        powerSleepBtn = Ui.secondaryButton(this, "让投影仪待机", Ui.TEXT);
-        powerWakeBtn = Ui.secondaryButton(this, "唤醒投影仪", Ui.TEXT);
+        powerSleepBtn = smallButton("让投影仪待机", Ui.TEXT);
+        powerWakeBtn = smallButton("唤醒投影仪", Ui.TEXT);
         powerSleepBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { projectorPower("sleep"); }
         });
@@ -383,49 +401,57 @@ public class SenderActivity extends Activity {
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
         pwrRow.addView(powerSleepBtn, slp);
         LinearLayout.LayoutParams wlp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        wlp.leftMargin = Ui.dp(this, 10);
+        wlp.leftMargin = Ui.dp(this, 8);
         pwrRow.addView(powerWakeBtn, wlp);
-        pwrCard.addView(pwrRow, Ui.mt(this, 12));
+        pwrCard.addView(pwrRow, Ui.mt(this, 10));
 
-        TextView pwrTip = Ui.text(this,
-                "待机会关屏但保持 Wi‑Fi 在线（需机型轻休眠 + 设备管理，投影仪已装支持版），开播时自动亮屏唤醒",
-                11.5f, Ui.MUTED, Ui.W_REG);
-        pwrCard.addView(pwrTip, Ui.mt(this, 10));
-        setupGroup.addView(pwrCard, Ui.mt(this, 14));
+        TextView pwrTip = Ui.text(this, "仅支持轻休眠的机型 · 待机会关屏保网，开播自动亮屏", 11.5f, Ui.MUTED, Ui.W_REG);
+        pwrCard.addView(pwrTip, Ui.mt(this, 8));
+        setupGroup.addView(pwrCard, Ui.mt(this, 12));
 
-        // ---- 投影仪端 App：把本机 APK 推给投影仪升级（HTTP 8767 POST /install） ----
+        // ---- 投影仪端 App（紧凑） ----
         LinearLayout appCard = Ui.card(this);
         LinearLayout appHead = Ui.row(this);
         appHead.addView(Ui.label(this, "投影仪端 App"));
         appHead.addView(new View(this), Ui.lpWeight(0, 1f));
-        recvVerText = Ui.text(this, "未检测", 11, Ui.MUTED, Ui.W_REG);
+        recvVerText = Ui.text(this, "未检测", 11.5f, Ui.MUTED, Ui.W_REG);
         appHead.addView(recvVerText);
         appCard.addView(appHead);
-        TextView appTip = Ui.text(this,
-                "把手机上的 Beamling 推给投影仪升级（需投影仪已装接收端并在线；安装需在投影仪上确认；系统常驻安装的版本请按私有库说明手动更新）",
-                11.5f, Ui.MUTED, Ui.W_REG);
-        appCard.addView(appTip, Ui.mt(this, 8));
-        upgradeBtn = Ui.secondaryButton(this, "检测并升级投影仪端", Ui.TEXT);
+
+        upgradeBtn = smallButton("检测并升级投影仪端", Ui.TEXT);
         upgradeBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { projectorUpgrade(); }
         });
-        appCard.addView(upgradeBtn, Ui.mt(this, 12));
-        setupGroup.addView(appCard, Ui.mt(this, 14));
+        appCard.addView(upgradeBtn, Ui.mt(this, 10));
+
+        TextView appTip = Ui.text(this, "把本机 App 推给投影仪升级 · 需投影仪端在线并在投影仪上确认", 11.5f, Ui.MUTED, Ui.W_REG);
+        appCard.addView(appTip, Ui.mt(this, 8));
+        setupGroup.addView(appCard, Ui.mt(this, 12));
 
         TextView foot = Ui.text(this, "Beamling v" + versionName() + " · 开源免费", 11, 0xFF4B5A70, Ui.W_REG);
         foot.setGravity(Gravity.CENTER);
-        setupGroup.addView(foot, Ui.mt(this, 22));
+        setupGroup.addView(foot, Ui.mt(this, 18));
+    }
+
+    /** 紧凑次级按钮（工具卡片用，高度约 42dp） */
+    private TextView smallButton(String label, int textColor) {
+        TextView b = Ui.text(this, label, 14, textColor, Ui.W_MED);
+        b.setGravity(Gravity.CENTER);
+        b.setPadding(Ui.dp(this, 10), Ui.dp(this, 11), Ui.dp(this, 10), Ui.dp(this, 11));
+        b.setBackground(Ui.ripple(this, Ui.roundStroke(this, Ui.CARD2, 12, 1, Ui.STROKE), 12, 0x33FFFFFF));
+        b.setClickable(true);
+        b.setFocusable(true);
+        return b;
     }
 
     private void refreshQualityUi() {
         for (int i = 0; i < 3; i++) {
             boolean sel = i == quality;
             qCards[i].setBackground(sel
-                    ? Ui.gradientV(this, 0xFF1C2E52, 0xFF14223A, 16, 1.8f, Ui.ACCENT)
-                    : Ui.roundStroke(this, Ui.CARD2, 16, 1, Ui.STROKE_SOFT));
+                    ? Ui.gradientV(this, 0xFF1C2E52, 0xFF14223A, 14, 1.6f, Ui.ACCENT)
+                    : Ui.roundStroke(this, Ui.CARD2, 14, 1, Ui.STROKE_SOFT));
             qTitle[i].setTextColor(sel ? Color.WHITE : 0xFFCBD5E1);
-            qL1[i].setTextColor(sel ? 0xFFBBD3FF : Ui.SUB);
-            qL2[i].setTextColor(sel ? 0xFF8FB0E8 : Ui.MUTED);
+            qL1[i].setTextColor(sel ? 0xFFBBD3FF : Ui.MUTED);
         }
         qualityNote.setText("当前「" + Q_NAMES[quality] + "」：" + Q_DESC[quality]);
     }

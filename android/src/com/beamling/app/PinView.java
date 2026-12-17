@@ -41,11 +41,11 @@ public class PinView extends FrameLayout {
         for (int i = 0; i < 4; i++) {
             TextView b = new TextView(c);
             b.setGravity(Gravity.CENTER);
-            b.setTextSize(26);
+            b.setTextSize(24);
             b.setTypeface(Ui.typeface(Ui.W_MONO_BOLD));
             b.setIncludeFontPadding(false);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, Ui.dp(c, 58), 1f);
-            if (i > 0) lp.setMargins(Ui.dp(c, 10), 0, 0, 0);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, Ui.dp(c, 56), 1f);
+            if (i > 0) lp.setMargins(Ui.dp(c, 8), 0, 0, 0);
             row.addView(b, lp);
             boxes[i] = b;
         }

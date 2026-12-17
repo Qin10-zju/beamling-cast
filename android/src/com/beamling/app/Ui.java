@@ -85,8 +85,8 @@ final class Ui {
     }
 
     static TextView label(Context c, String s) {
-        TextView t = text(c, s, 11.5f, SUB, W_MED);
-        t.setLetterSpacing(0.1f);
+        TextView t = text(c, s, 12.5f, 0xFFA3B1C6, W_MED);
+        t.setLetterSpacing(0.06f);
         return t;
     }
 
@@ -140,7 +140,7 @@ final class Ui {
     static LinearLayout card(Context c) {
         LinearLayout l = new LinearLayout(c);
         l.setOrientation(LinearLayout.VERTICAL);
-        int p = dp(c, 18);
+        int p = dp(c, 16);
         l.setPadding(p, p, p, p);
         GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
                 new int[]{CARD_TOP, CARD});

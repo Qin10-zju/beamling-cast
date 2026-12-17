@@ -65,7 +65,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * Beamling 接收端（投影仪/电视）v0.9.0：
+ * Beamling 接收端（投影仪/电视）v0.9.1：
  *  - TCP 8765：H.264/H.265 + AAC 硬解显示；单客户端闸门；PIN 投屏码（同 IP 60s 内错 5 次锁 30s）
  *  - 协议 v0.7：type6 心跳保活（静止画面不产帧也不误判断线）；codecId bit3 协商反馈，
  *              每 200ms 回 36 字节状态包（延迟/队列/needKey/ping 回显/错误码）
