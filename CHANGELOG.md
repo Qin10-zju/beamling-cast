@@ -4,6 +4,8 @@ All notable changes to Beamling are documented here.
 
 ## v0.8.1 — 投影仪待机/唤醒 + 接收端常驻服务（2026-12-18）
 
+- **仓库检索优化（2026-12-18）**：GitHub 仓库由 `beamling` 更名为 **`beamling-cast`**（旧链接自动跳转）；简介补充中英文功能关键词，topics 扩到 20 个（screen-mirroring / screen-casting / wireless-display / android-tv / projector / miracast-alternative / airplay-alternative 等）；README 增加中文副标题与检索关键词说明。应用名与包名 `com.beamling.app` 不变。
+
 - **接收端常驻**：新增 `ReceiverService` 前台服务（等待/投屏期间保活进程 + Wi-Fi 高性能锁）；收到 TCP 投屏连接时用 `ACQUIRE_CAUSES_WAKEUP` WakeLock 点亮屏幕，并把接收界面拉回前台——在轻休眠待机下投屏可自动亮屏。
 - **HTTP 控制接口（8767）**：新增 `GET /sleep` 与 `GET /wake`。`/sleep` 优先调用 `PowerManager.goToSleep()`（需特权系统安装具备 `DEVICE_POWER`），否则回退到 `DevicePolicyManager.lockNow()`（需激活设备管理，新增 `BeamlingAdminReceiver` + `res/xml/device_admin.xml`）；`/wake` 点亮屏幕 30 秒并拉起接收界面。
 - **PC 控制台**：选中投影仪后显示「待机 / 唤醒」按钮；新增命令行工具 `pc/projector_ctl.py --ip <IP> sleep|wake|status`。

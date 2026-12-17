@@ -2,12 +2,16 @@
   <img src="docs/images/icon-512.png" width="96" alt="Beamling icon">
 </p>
 
-<h1 align="center">Beamling</h1>
+<h1 align="center">Beamling · 开源局域网无线投屏</h1>
 
 <p align="center">
   <strong>开源局域网无线投屏：手机 / Windows 电脑 → Android 投影仪 / 电视</strong><br>
   零账号、零广告、无时长限制、不经过任何服务器 —— 一个 APK 同时是接收端和发送端。<br>
   <sub><b>Beamling</b> = <b>beam</b>（光束）+ <b>-ling</b>（小巧）：像投影仪投在墙上的那一束小光。</sub>
+</p>
+
+<p align="center">
+  <sub>无线投屏 · 手机投屏 · 电脑投屏 · 屏幕镜像 · 同屏 · 投影仪 / 电视 / 机顶盒 · 局域网直连 · 低延迟带声音 · 无广告 · 无时长限制 · 开源免费</sub>
 </p>
 
 <p align="center">
@@ -20,6 +24,8 @@
 ---
 
 ## 为什么做这个
+
+如果你在找：**安卓手机投屏到投影仪 / 电视**、**Windows 电脑投屏到投影仪 / 电视**、无广告无时长限制的**开源投屏 App**，或 Miracast / AirPlay / Chromecast 的局域网替代方案，Beamling 就是为此而做。
 
 很多老款 Android 投影仪 / 电视盒子（例如 2019 年前后的海思方案、32 位 armv7、没有 Wi-Fi Direct 硬件）既搜不到系统无线显示，商业投屏 App 又经常带广告、时长限制或依赖云端账号。Beamling 用一条纯局域网的私有 TCP 流把屏幕和声音直接推过去：
 
@@ -252,7 +258,7 @@ docs/                    协议、架构、安全、路线图与图片
 
 ## English overview (short)
 
-**Beamling** is an open-source LAN screen-casting tool: cast your **Android phone** or **Windows PC** screen and audio to an **Android projector / TV**. A single dependency-free APK works as both receiver and sender; a Windows console (`pc/cast_gui.py`) drives the PC side with `ffmpeg`.
+**Beamling** is an open-source LAN screen-casting / screen-mirroring tool: cast your **Android phone** or **Windows PC** screen and audio to an **Android projector / TV**. A single dependency-free APK works as both receiver and sender; a Windows console (`pc/cast_gui.py`) drives the PC side with `ffmpeg`. Keywords: screen mirroring, screen casting, wireless display, Android TV, projector, Miracast / AirPlay alternative, local network, low latency, no ads, open source.
 
 Highlights: timestamped A/V frames with audio-master sync, bounded queue that drops only at keyframe boundaries, camera-style feedback channel (RTT / latency / receiver queue / need-key / error codes) with adaptive bitrate on phones, heartbeats so static screens never time out, rotation that reuses a single `VirtualDisplay` (Android 14 safe), 4-digit PIN, instant UDP probe discovery, and HTTP self-update served by the receiver.
 
