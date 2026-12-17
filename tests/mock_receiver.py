@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Mock Beamling receiver for protocol tests (v0.8.0)."""
+"""Mock Beamling receiver for protocol tests (v0.8.1)."""
 import argparse
 import socket
 import struct

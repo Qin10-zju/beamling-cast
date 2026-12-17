@@ -1,0 +1,150 @@
+package com.beamling.app;
+
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.Service;
+import android.content.Context;
+import android.content.Intent;
+import android.net.wifi.WifiManager;
+import android.os.IBinder;
+import android.os.PowerManager;
+import android.util.Log;
+
+/**
+ * 接收端常驻前台服务（v0.8.1）：
+ *  - 提升进程优先级，尽量在厂商「轻休眠/待机」清后台时存活（lightsleep 模式 Wi-Fi/ADB 仍在线）；
+ *  - 持有 WifiLock（HIGH_PERF），待机时保持 Wi-Fi 射频与接收包唤醒能力；
+ *  - 投屏连接到来时用带 ACQUIRE_CAUSES_WAKEUP 的 WakeLock 点亮屏幕并保持到会话结束。
+ */
+public class ReceiverService extends Service {
+    private static final String TAG = "BeamlingR";
+    private static final String CHANNEL_ID = "beamling_recv";
+    private static final int NOTIF_ID = 101;
+
+    private static volatile ReceiverService instance;
+
+    private WifiManager.WifiLock wifiLock;
+    private PowerManager.WakeLock castWakeLock;
+
+    static void start(Context ctx) {
+        try {
+            Intent i = new Intent(ctx, ReceiverService.class);
+            if (android.os.Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i);
+            else ctx.startService(i);
+        } catch (Exception e) {
+            Log.w(TAG, "ReceiverService.start failed", e);
+        }
+    }
+
+    static void stop(Context ctx) {
+        try { ctx.stopService(new Intent(ctx, ReceiverService.class)); } catch (Exception ignore) { }
+    }
+
+    /** 收到投屏连接时调用：点亮并保持屏幕（配合 ReceiverActivity 的 bringToFront）。 */
+    static void wakeForCast() {
+        ReceiverService s = instance;
+        if (s == null || s.castWakeLock == null) return;
+        try {
+            s.castWakeLock.acquire(4 * 60 * 60 * 1000L);
+            Log.i(TAG, "cast wake lock acquired");
+        } catch (Exception e) {
+            Log.w(TAG, "wakeForCast failed", e);
+        }
+    }
+
+    /** 仅唤醒（如 HTTP /wake）：点亮屏幕 30 秒，若随后有投屏会话会再续期。 */
+    static void wakeTemporarily() {
+        ReceiverService s = instance;
+        if (s == null || s.castWakeLock == null) return;
+        try {
+            s.castWakeLock.acquire(30_000L);
+            Log.i(TAG, "temporary wake lock acquired");
+        } catch (Exception e) {
+            Log.w(TAG, "wakeTemporarily failed", e);
+        }
+    }
+
+    static void releaseCastWake() {
+        ReceiverService s = instance;
+        if (s == null || s.castWakeLock == null) return;
+        try {
+            if (s.castWakeLock.isHeld()) s.castWakeLock.release();
+        } catch (Exception ignore) { }
+    }
+
+    static boolean isAlive() {
+        return instance != null;
+    }
+
+    @Override
+    public void onCreate() {
+        super.onCreate();
+        instance = this;
+        try {
+            NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+            if (nm != null && nm.getNotificationChannel(CHANNEL_ID) == null) {
+                nm.createNotificationChannel(new NotificationChannel(
+                        CHANNEL_ID, "Beamling 接收端", NotificationManager.IMPORTANCE_LOW));
+            }
+            Intent open = new Intent(this, ReceiverActivity.class);
+            open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            int piFlags = PendingIntent.FLAG_UPDATE_CURRENT;
+            if (android.os.Build.VERSION.SDK_INT >= 23) piFlags |= PendingIntent.FLAG_IMMUTABLE;
+            PendingIntent pi = PendingIntent.getActivity(this, 0, open, piFlags);
+            Notification n = new Notification.Builder(this, CHANNEL_ID)
+                    .setSmallIcon(R.drawable.ic_stat_cast)
+                    .setContentTitle("Beamling 正在等待投屏")
+                    .setContentText("待机时保持网络；收到投屏会自动点亮屏幕")
+                    .setContentIntent(pi)
+                    .setOngoing(true)
+                    .build();
+            startForeground(NOTIF_ID, n);
+        } catch (Exception e) {
+            Log.w(TAG, "startForeground failed", e);
+        }
+        try {
+            WifiManager wm = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+            if (wm != null) {
+                wifiLock = wm.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "Beamling:recv");
+                wifiLock.setReferenceCounted(false);
+                wifiLock.acquire();
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "wifi lock failed", e);
+        }
+        try {
+            PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+            if (pm != null) {
+                castWakeLock = pm.newWakeLock(
+                        PowerManager.FULL_WAKE_LOCK | PowerManager.ACQUIRE_CAUSES_WAKEUP
+                                | PowerManager.SCREEN_BRIGHT_WAKE_LOCK | PowerManager.ON_AFTER_RELEASE,
+                        "Beamling:cast");
+                castWakeLock.setReferenceCounted(false);
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "wake lock init failed", e);
+        }
+        Log.i(TAG, "ReceiverService started");
+    }
+
+    @Override
+    public int onStartCommand(Intent intent, int flags, int startId) {
+        return START_STICKY;
+    }
+
+    @Override
+    public void onDestroy() {
+        try { if (castWakeLock != null && castWakeLock.isHeld()) castWakeLock.release(); } catch (Exception ignore) { }
+        try { if (wifiLock != null && wifiLock.isHeld()) wifiLock.release(); } catch (Exception ignore) { }
+        if (instance == this) instance = null;
+        Log.i(TAG, "ReceiverService stopped");
+        super.onDestroy();
+    }
+
+    @Override
+    public IBinder onBind(Intent intent) {
+        return null;
+    }
+}

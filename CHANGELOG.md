@@ -2,6 +2,15 @@
 
 All notable changes to Beamling are documented here.
 
+## v0.8.1 — 投影仪待机/唤醒 + 接收端常驻服务（2026-12-18）
+
+- **接收端常驻**：新增 `ReceiverService` 前台服务（等待/投屏期间保活进程 + Wi-Fi 高性能锁）；收到 TCP 投屏连接时用 `ACQUIRE_CAUSES_WAKEUP` WakeLock 点亮屏幕，并把接收界面拉回前台——在轻休眠待机下投屏可自动亮屏。
+- **HTTP 控制接口（8767）**：新增 `GET /sleep` 与 `GET /wake`。`/sleep` 优先调用 `PowerManager.goToSleep()`（需特权系统安装具备 `DEVICE_POWER`），否则回退到 `DevicePolicyManager.lockNow()`（需激活设备管理，新增 `BeamlingAdminReceiver` + `res/xml/device_admin.xml`）；`/wake` 点亮屏幕 30 秒并拉起接收界面。
+- **PC 控制台**：选中投影仪后显示「待机 / 唤醒」按钮；新增命令行工具 `pc/projector_ctl.py --ip <IP> sleep|wake|status`。
+- 权限：`WAKE_LOCK`、`REQUEST_INSTALL_PACKAGES` 沿用；设备管理接收器受 `BIND_DEVICE_ADMIN` 保护。协议帧格式未变（仍为协议 v3）。
+- 已知前提：要让投影仪待机保网需机型支持轻休眠（如 `persist.sys.suspend.mode=lightsleep`），且厂商息屏时可能强杀第三方应用——需系统常驻安装/白名单；普通安装时不影响原有投屏功能。
+- 修复/验证：真机验证 `/sleep` → 轻休眠（ADB/WiFi/8765/8767 保持在线）→ 投屏连接自动唤醒并正常出图（延迟 25–34 ms，0 丢帧）；`/wake` 点亮并回到接收界面。
+
 ## v0.8.0 — 更名 Beamling · 首个公开版本（2026-12）
 
 - **更名**：MiniCast → **Beamling**（beam 光束 + -ling 小巧）。应用名、包名 `com.beamling.app`、APK 文件名 `Beamling.apk`、日志标签、PC 环境变量（`BEAMLING_*`）与配置文件（`beamling-gui.json`）全部同步更新。

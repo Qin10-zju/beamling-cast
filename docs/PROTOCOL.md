@@ -139,11 +139,18 @@ bytes data[len]
 
 | 请求 | 响应 |
 |---|---|
-| `GET /version` | `200 application/json`：`{"versionCode":17,"versionName":"0.8.0","size":<bytes>,"sha256":"<64hex>"}`（取自接收端已安装 APK；SHA-256 进程内缓存） |
+| `GET /version` | `200 application/json`：`{"versionCode":18,"versionName":"0.8.1","size":<bytes>,"sha256":"<64hex>"}`（取自接收端已安装 APK；SHA-256 进程内缓存） |
 | `GET /Beamling.apk` | `200 application/vnd.android.package-archive`，完整 APK 字节 |
+| `GET /sleep` | `200 application/json`：`{"ok":true}` 或 `{"ok":false,"error":"no_permission"}`；先回包，随后 `goToSleep()`（需 `DEVICE_POWER`）或 `DevicePolicyManager.lockNow()`（需设备管理激活）让设备进入系统休眠/待机 |
+| `GET /wake` | `200 application/json`：`{"ok":true}`；点亮屏幕 30 秒并拉起接收界面（不建立投屏会话） |
 | 其它 | `200 text/plain` 提示信息 |
 
 实现细节：先读完请求头（到 `\r\n\r\n`）再响应，避免 TCP RST。Android 发送端流程：检查「安装未知应用」权限（未授权则跳系统设置，返回后自动继续）→ 下载 → 校验 SHA-256 → 写入 cache → 通过 `ContentProvider`（`content://com.beamling.app.update/update.apk` + `FLAG_GRANT_READ_URI_PERMISSION`）调系统安装器。覆盖安装由 Android 强制校验签名一致。
+
+待机/唤醒补充（v0.8.1）：
+- 任何 TCP 8765 新连接都会触发接收端 `ACQUIRE_CAUSES_WAKEUP` 点亮屏幕并拉起接收界面（不要求先完成 header）。
+- 若设备 `persist.sys.suspend.mode=lightsleep` 且接收端未被息屏强杀，`/sleep` 后 Wi-Fi 仍在线、8765/8767 继续监听，随后可直接投屏或 `/wake`。
+- 普通安装且未激活设备管理时 `/sleep` 返回 `no_permission`；未开启轻休眠（`shutdown`）时待机等同于关机，网络断开。
 
 ## 8. 兼容性与演进约束
 

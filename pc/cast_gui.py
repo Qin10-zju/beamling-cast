@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Beamling 桌面投屏控制台 v0.8.0（Canvas 自绘深色界面）
+Beamling 桌面投屏控制台 v0.8.1（Canvas 自绘深色界面）
 - 设置页：探测/选择投影仪、手动 IP、4 格投屏码、三档画质、大按钮、错误横幅
 - 投屏页：脉冲状态 + 大计时 + 2×2 实时指标（延迟/码率/帧率/分辨率）+ 链路健康 + 停止
 - 与 cast.py 子进程通过 `__STAT__ {json}` 行通信，UI 线程只轮询队列（Tk 线程安全）
@@ -32,7 +32,7 @@ STOP_FILE = os.path.join(BASE, ".beamling.stop")
 CFG = os.path.join(BASE, "beamling-gui.json")
 DISCOVERY_PORT = 8766
 CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
-GUI_VERSION = "0.8.0"
+GUI_VERSION = "0.8.1"
 
 W, H = 470, 700
 M = 20          # 左右边距
@@ -406,6 +406,23 @@ class App:
         self.txt((sx1 + sx2) / 2.0, y + 5, sb, 11, "#9DBBFF", "bold", anchor="center")
         if not self.discovering and self.phase == "setup":
             self.region(sx1, y - 7, sx2, y + 17, "search", self.start_discover)
+        # 投影仪待机 / 唤醒（HTTP 8767；接收端需激活设备管理并支持轻休眠）
+        has_ip = bool(self.ip.strip())
+        pw_w, pw_gap = 40, 6
+        p_wake_x2 = sx1 - 8
+        p_wake_x1 = p_wake_x2 - pw_w
+        p_sleep_x2 = p_wake_x1 - pw_gap
+        p_sleep_x1 = p_sleep_x2 - pw_w
+        for rid, label, bx1, bx2, cb in (
+                ("psleep", "待机", p_sleep_x1, p_sleep_x2, lambda: self.projector_ctl("sleep")),
+                ("pwake", "唤醒", p_wake_x1, p_wake_x2, lambda: self.projector_ctl("wake"))):
+            hov = self.hover == rid and has_ip
+            self.rr(bx1, y - 7, bx2, y + 17, 12, fill="#1D355F" if hov else "#111A28",
+                    outline=C_ACCENT if hov else C_STROKE)
+            self.txt((bx1 + bx2) / 2.0, y + 5, label, 10.5,
+                     "#CFE0FF" if has_ip else "#3E4C63", "bold", anchor="center")
+            if has_ip:
+                self.region(bx1, y - 7, bx2, y + 17, rid, cb)
         y += 24
 
         # 设备卡片高度预估
@@ -713,6 +730,40 @@ class App:
                 pass
 
     # ---------- 发现 ----------
+    def projector_ctl(self, action):
+        """向接收端 HTTP 8767 发送 /sleep 或 /wake（轻休眠待机 / 唤醒）。"""
+        ip = self.ip.strip()
+        if not ip:
+            self.error = "先选择投影仪或输入 IP"
+            self.redraw()
+            return
+        self.error = ""
+        self.notice = "正在让投影仪进入待机…" if action == "sleep" else "正在唤醒投影仪…"
+        self.redraw()
+
+        def work():
+            import urllib.request
+            url = "http://%s:8767/%s" % (ip, action)
+            try:
+                with urllib.request.urlopen(url, timeout=4.5) as r:
+                    body = r.read().decode("utf-8", "replace")
+                js = json.loads(body) if body.strip().startswith("{") else {}
+                if js.get("ok"):
+                    msg = ("投影仪已进入轻休眠待机（Wi‑Fi 保持，投屏会自动唤醒）" if action == "sleep"
+                           else "投影仪已唤醒")
+                    self.uiq.put(("notice", msg))
+                else:
+                    err = js.get("error", "unknown")
+                    if err == "no_permission":
+                        tip = "接收端未授权待机控制：需在投影仪上激活 Beamling 设备管理（或系统启用轻休眠）"
+                    else:
+                        tip = "投影仪返回错误：" + err
+                    self.uiq.put(("error", tip))
+            except Exception as e:
+                self.uiq.put(("error", "无法连接投影仪控制接口（8767）：" + str(e)))
+
+        threading.Thread(target=work, daemon=True).start()
+
     def start_discover(self):
         if self.discovering or self.phase != "setup":
             return
@@ -962,6 +1013,14 @@ class App:
                         dirty = False
                 elif kind == "devices":
                     self.on_devices(payload)
+                elif kind == "notice":
+                    self.error = ""
+                    self.notice = payload
+                    dirty = True
+                elif kind == "error":
+                    self.notice = ""
+                    self.error = payload
+                    dirty = True
         except queue.Empty:
             pass
 

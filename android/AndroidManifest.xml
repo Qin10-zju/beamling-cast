@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.beamling.app"
-    android:versionCode="17"
-    android:versionName="0.8.0">
+    android:versionCode="18"
+    android:versionName="0.8.1">
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
@@ -13,6 +13,7 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- 应用内自更新：允许调起系统安装器安装下载好的 APK -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
 
     <application
         android:label="Beamling"
@@ -44,12 +45,30 @@
             android:exported="false"
             android:foregroundServiceType="mediaProjection" />
 
+        <!-- 接收端常驻前台服务：待机（轻休眠）时保活进程/Wi-Fi，收到投屏自动点亮屏幕 -->
+        <service
+            android:name=".ReceiverService"
+            android:exported="false" />
+
         <!-- 自更新：把 cache 里的更新 APK 以 content:// 方式授权给系统安装器 -->
         <provider
             android:name=".UpdateProvider"
             android:authorities="com.beamling.app.update"
             android:exported="false"
             android:grantUriPermissions="true" />
+
+        <!-- 设备管理（仅用户激活后生效）：让 HTTP /sleep 可以调用 lockNow() 进入系统休眠/待机 -->
+        <receiver
+            android:name=".BeamlingAdminReceiver"
+            android:exported="true"
+            android:permission="android.permission.BIND_DEVICE_ADMIN">
+            <meta-data
+                android:name="android.app.device_admin"
+                android:resource="@xml/device_admin" />
+            <intent-filter>
+                <action android:name="android.app.action.DEVICE_ADMIN_ENABLED" />
+            </intent-filter>
+        </receiver>
 
     </application>
 </manifest>

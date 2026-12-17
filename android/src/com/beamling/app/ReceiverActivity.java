@@ -3,7 +3,10 @@ package com.beamling.app;
 import android.animation.ObjectAnimator;
 import android.animation.ValueAnimator;
 import android.app.Activity;
+import android.app.admin.DevicePolicyManager;
+import android.content.ComponentName;
 import android.content.Context;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
@@ -55,7 +58,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * Beamling 接收端（投影仪/电视）v0.8.0：
+ * Beamling 接收端（投影仪/电视）v0.8.1：
  *  - TCP 8765：H.264/H.265 + AAC 硬解显示；单客户端闸门；PIN 投屏码
  *  - 协议 v0.7：type6 心跳保活（静止画面不产帧也不误判断线）；codecId bit3 协商反馈，
  *              每 200ms 回 36 字节状态包（延迟/队列/needKey/ping 回显/错误码）
@@ -71,6 +74,9 @@ public class ReceiverActivity extends Activity {
     static final int MAGIC = 0x424C5354; // "BLST"
     static final int UPDATE_PORT = 8767;
     static final int FB_MAGIC = 0x5A;
+
+    /** 当前实例，供待机唤醒时拉回前台（进程由 ReceiverService 前台服务保活） */
+    private static volatile ReceiverActivity inst;
 
     private SurfaceView surfaceView;
     private LinearLayout waitingPanel, topBar, ctrlPanel, waitError;
@@ -184,9 +190,15 @@ public class ReceiverActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        inst = this;
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+                | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+                | WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
+                | WindowManager.LayoutParams.FLAG_DISMISS_KEYGUARD
                 | WindowManager.LayoutParams.FLAG_FULLSCREEN);
         enterImmersive();
+        // 待机/轻休眠时保活进程与 Wi-Fi，收到投屏后自动点亮屏幕
+        ReceiverService.start(this);
 
         FrameLayout root = new FrameLayout(this);
         root.addView(new BackdropView(this), new FrameLayout.LayoutParams(
@@ -750,13 +762,69 @@ public class ReceiverActivity extends Activity {
             while ((r = fis.read(buf)) > 0) out.write(buf, 0, r);
             fis.close();
             out.flush();
+        } else if ("/sleep".equals(path) || "/wake".equals(path)) {
+            boolean isSleep = "/sleep".equals(path);
+            boolean ok = true;
+            String err = "";
+            if (isSleep) {
+                try {
+                    boolean priv = checkCallingOrSelfPermission("android.permission.DEVICE_POWER") == android.content.pm.PackageManager.PERMISSION_GRANTED;
+                    DevicePolicyManager dpm = (DevicePolicyManager) getSystemService(DEVICE_POLICY_SERVICE);
+                    ComponentName cn = new ComponentName(this, BeamlingAdminReceiver.class);
+                    boolean admin = dpm != null && dpm.isAdminActive(cn);
+                    if (priv || admin) {
+                        // 先把 HTTP 响应发回去，再让系统休眠
+                        new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
+                            @Override public void run() { performSleep(); }
+                        }, 180);
+                    } else {
+                        ok = false; err = "no_permission";
+                    }
+                } catch (Exception e) {
+                    ok = false; err = "sleep_failed";
+                    Log.w(TAG, "/sleep failed", e);
+                }
+            } else {
+                ReceiverService.wakeTemporarily();
+                bringToFront();
+            }
+            String json = "{\"ok\":" + ok + (err.isEmpty() ? "" : ",\"error\":\"" + err + "\"") + "}";
+            byte[] body = json.getBytes("UTF-8");
+            String head = "HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\n"
+                    + "Content-Length: " + body.length + "\r\nConnection: close\r\n\r\n";
+            out.write(head.getBytes("UTF-8"));
+            out.write(body);
+            out.flush();
         } else {
-            byte[] body = "Beamling update server. GET /version or /Beamling.apk".getBytes("UTF-8");
+            byte[] body = "Beamling HTTP server. GET /version /Beamling.apk /sleep /wake".getBytes("UTF-8");
             String head = "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\n"
                     + "Content-Length: " + body.length + "\r\nConnection: close\r\n\r\n";
             out.write(head.getBytes("UTF-8"));
             out.write(body);
             out.flush();
+        }
+    }
+
+    /** 进入系统休眠/待机：优先 PowerManager.goToSleep（需 DEVICE_POWER，特权系统版），否则退回设备管理 lockNow()。 */
+    private void performSleep() {
+        try {
+            android.os.PowerManager pm = (android.os.PowerManager) getSystemService(POWER_SERVICE);
+            java.lang.reflect.Method m = android.os.PowerManager.class.getMethod("goToSleep", long.class);
+            m.invoke(pm, android.os.SystemClock.uptimeMillis());
+            Log.i(TAG, "goToSleep invoked");
+            return;
+        } catch (Throwable t) {
+            Log.w(TAG, "goToSleep failed: " + t);
+        }
+        try {
+            DevicePolicyManager dpm = (DevicePolicyManager) getSystemService(DEVICE_POLICY_SERVICE);
+            ComponentName cn = new ComponentName(this, BeamlingAdminReceiver.class);
+            if (dpm != null && dpm.isAdminActive(cn)) {
+                dpm.lockNow();
+                Log.i(TAG, "lockNow invoked");
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "lockNow failed: " + t);
         }
     }
 
@@ -862,6 +930,20 @@ public class ReceiverActivity extends Activity {
         } catch (Exception ignore) { }
     }
 
+    /** 待机被唤醒时把本 Activity 重新拉到前台（幂等：已在前台时无副作用）。 */
+    private static void bringToFront() {
+        ReceiverActivity a = inst;
+        if (a == null) return;
+        try {
+            Intent it = new Intent(a, ReceiverActivity.class);
+            it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP
+                    | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+            a.startActivity(it);
+        } catch (Exception e) {
+            Log.w(TAG, "bringToFront failed", e);
+        }
+    }
+
     // ---------- TCP 接收 ----------
     private void acceptLoop() {
         try {
@@ -877,6 +959,9 @@ public class ReceiverActivity extends Activity {
                     try { s.close(); } catch (Exception ignore) { }
                     continue;
                 }
+                // 有新连接：点亮屏幕并把接收界面拉回前台（待机/轻休眠下也能自动亮起）
+                ReceiverService.wakeForCast();
+                bringToFront();
                 clientSocket = s;
                 manualDisconnect = false;
                 new Thread(new Runnable() {
@@ -892,6 +977,7 @@ public class ReceiverActivity extends Activity {
                         } finally {
                             clientSocket = null;
                             try { s.close(); } catch (Exception ignore) { }
+                            ReceiverService.releaseCastWake();
                             showWaiting(err);
                             sessionBusy.set(false);
                         }
@@ -1384,6 +1470,8 @@ public class ReceiverActivity extends Activity {
     @Override
     protected void onDestroy() {
         running = false;
+        if (inst == this) inst = null;
+        ReceiverService.stop(this);
         if (pulseAnim1 != null) pulseAnim1.cancel();
         if (pulseAnim2 != null) pulseAnim2.cancel();
         try { if (clientSocket != null) clientSocket.close(); } catch (Exception ignore) { }

@@ -27,7 +27,7 @@
 - **电脑端**：`ffmpeg` 抓屏 + H.264，WASAPI 回环录音，深色图形控制台一键投屏；
 - **投影仪端**：极简硬解 + 按比例显示，4 位投屏码，单客户端，自带基于反馈通道的自适应码率与错误提示。
 
-> 状态：v0.8.0（首个公开版本，发布前由内部代号 MiniCast 更名为 Beamling）。Windows 发送端、协议回归测试与 **Android 接收端**（Android 9 投影仪：等待页、投屏码/错误提示、控制面板、1080p 带声音、反馈通道 RTT 2–27 ms / 端到端延迟约 10–30 ms）已实机验证；Android **手机发送端**的新界面与 ABR 待真机回归。详见 [CHANGELOG.md](CHANGELOG.md)。
+> 状态：v0.8.1（首个公开版本 v0.8.0 由内部代号 MiniCast 更名为 Beamling）。Windows 发送端、协议回归测试与 **Android 接收端**（Android 9 投影仪：等待页、投屏码/错误提示、控制面板、1080p 带声音、反馈通道 RTT 2–27 ms / 端到端延迟约 10–30 ms；v0.8.1 新增待机/唤醒与待机自动亮屏）已实机验证；Android **手机发送端**的新界面与 ABR 待真机回归。详见 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 界面预览
 
@@ -53,6 +53,7 @@ Android 手机发送端采用同一套代码绘制视觉：设备发现卡片、
 - **投屏码 + 单客户端**：接收端显示 4 位投屏码，错误码/错误投屏码直接给出可读提示；第二路连接立即拒绝。
 - **即时发现**：UDP 8766 探测—单播应答（<200 ms），同时发全局广播与本机 `/24` 定向广播（多网卡 Windows 更稳）；支持手动输入 IP。
 - **自我更新**：投影仪端 HTTP 8767 提供当前 APK，手机端一键检查更新（SHA-256 校验 + 系统安装器签名校验）。
+- **待机与唤醒（可选，接收端 v0.8.1）**：控制台「待机 / 唤醒」按钮或 `pc/projector_ctl.py` 通过 HTTP 8767 控制投影仪轻休眠；在支持 `lightsleep` 的机型上待机仍保留 Wi-Fi，投屏连接会自动点亮屏幕（详见下文「投影仪待机与唤醒」）。
 - **零 Android 依赖**：只用 Android Framework，无 Gradle/AndroidX；PC 端仅需 `ffmpeg` 与 Python（`soundcard`、`numpy`，GUI 用标准库 `tkinter`）。
 
 ## 与其他方案对比
@@ -107,7 +108,7 @@ pip install -r pc/requirements.txt
 python pc/cast_gui.py          # 或双击 pc\cast-gui.bat
 ```
 
-控制台会自动探测局域网内的接收端，选设备 → 选画质 → 输入 4 位投屏码 → 开始投屏；投屏中实时显示延迟、码率、帧率、分辨率与链路健康，点「停止投屏」<0.2 s 优雅退出，关窗自动收尾。
+控制台会自动探测局域网内的接收端，选设备 → 选画质 → 输入 4 位投屏码 → 开始投屏；投屏中实时显示延迟、码率、帧率、分辨率与链路健康，点「停止投屏」<0.2 s 优雅退出，关窗自动收尾。选中投影仪后，标题旁的「待机 / 唤醒」可远程让投影仪进入轻休眠或点亮屏幕。
 
 命令行同样可用：
 
@@ -118,6 +119,23 @@ python pc/cast.py --mode ultra --screen 2560x1440   # 手动指定采集分辨�
 ```
 
 参数速查：`--mode latency|hd|ultra`、`--pin`、`--ip auto|IP`、`--port 8765`、`--screen auto|WxH`、`--width`、`--fps`、`--bitrate`、`--encoder auto|x264|nvenc`、`--no-audio`、`--no-feedback`、`--stats-json`、`--seconds N`、`--stop-file PATH`。也提供 `cast-hd.bat` / `cast-latency.bat` / `cast-ultra.bat`。
+
+投影仪待机/唤醒（命令行）：
+
+```bash
+python pc/projector_ctl.py --ip 192.168.1.50 sleep   # 请求轻休眠待机（保持 Wi-Fi）
+python pc/projector_ctl.py --ip 192.168.1.50 wake    # 点亮屏幕并回到接收界面
+```
+
+### 4. 投影仪待机与唤醒（可选，需要机型支持）
+
+接收端在等待/投屏时运行常驻前台服务并持有 Wi-Fi 锁；有新投屏连接时用 `ACQUIRE_CAUSES_WAKEUP` WakeLock 点亮屏幕并把接收界面拉到前台。因此只要投影仪的系统「待机」会保留 Wi-Fi，就能实现**待机后投屏自动唤醒**：
+
+1. **让待机保持联网**：部分海思/创维方案把 `persist.sys.suspend.mode`（及 `setting_standby_mode`）设为 `lightsleep` 后，息屏只关背光并挂起，Wi-Fi/ADB 仍在线（默认 `shutdown` 则是真关机，网络断开）。这通常需要 root/adb，且不是所有机型都支持。
+2. **允许接收端待机存活**：有些厂商在息屏时会强制停止第三方应用（即使前台服务）；可把 APK 作为系统应用安装（`/system/priv-app` 或 `/system/app`，manifest 加 `android:persistent="true"`，必要时加入厂商白名单）。普通安装无法绕过厂商强杀，此时待机后只保留「唤醒/投屏」不受影响。
+3. **授权待机控制**：在投影仪上激活设备管理（`adb shell dpm set-active-admin com.beamling.app/.BeamlingAdminReceiver`，或系统设置 → 设备管理器；部分 TV 系统需存在 `android.software.device_admin` 特性）。之后 PC 控制台「待机」会调用 `lockNow()` 进入系统休眠；若接收端是拥有 `DEVICE_POWER` 的特权系统应用则直接调用 `goToSleep()`。
+
+不支持该机制的投影仪不受影响：投屏、声音、反馈与自更新等全部功能照常，只是不能通过软件进入待机或从待机唤醒（仍用遥控器/智能插座）。
 
 ## 画质档位
 
@@ -195,7 +213,7 @@ python tests/test_pc.py
 - **单客户端**：同一时刻只有一路投屏；第二路会被立即拒绝。
 - **安全模型**：局域网明文、4 位投屏码无尝试限速；请只在可信的家庭/办公 Wi-Fi 使用，详见 [docs/SECURITY.md](docs/SECURITY.md)。
 - **平台限制**：PC 发送端目前仅支持 Windows；PC 编码为 H.264；Android 发送端是否使用 H.265 取决于设备编码器。
-- **待机/开机**：绝大多数投影仪待机时会断开 Wi-Fi，本工具不提供网络开机（可考虑智能插座 / 红外 / HDMI-CEC 等外部方案）。
+- **待机/开机依赖机型**：默认 `shutdown` 待机等于真关机、断网，无法网络唤醒；仅当机型支持并启用轻休眠（如 `persist.sys.suspend.mode=lightsleep`）且接收端未被厂商息屏强杀时，v0.8.1 才能待机保网 + 投屏自动唤醒（见「投影仪待机与唤醒」）。其他情况仍需遥控器 / 红外 / 智能插座 / HDMI-CEC。
 - **版本兼容**：v0.8.0 将包名改为 `com.beamling.app`、握手魔数改为 `BLST`、发现前缀改为 `BEAMLING`，与改名前的内部 v0.6/v0.7 构建不互通；请两端都安装 v0.8.0+。
 - **真机回归**：Android 手机发送端的新界面、ABR 与旋转链路仍待真机回归；接收端已在 Android 9（armeabi-v7a）投影仪上验证。
 
@@ -210,10 +228,12 @@ android/                 Android 工程源码（无 Gradle，纯 Framework）
   AndroidManifest.xml
   build.sh               可移植构建脚本（JDK + Android SDK 命令行工具）
   res/                   应用图标与通知图标
-  src/com/beamling/app/  ReceiverActivity / CastService / SenderActivity / Ui / PinView ...
+  res/xml/device_admin.xml 设备管理策略（仅 force-lock，用于待机控制）
+  src/com/beamling/app/  ReceiverActivity / ReceiverService / BeamlingAdminReceiver / CastService / SenderActivity / Ui / PinView ...
 pc/
   cast.py                Windows 发送端（采集、编码、协议、反馈）
-  cast_gui.py            深色 Canvas 控制台
+  cast_gui.py            深色 Canvas 控制台（含投影仪待机/唤醒按钮）
+  projector_ctl.py       投影仪待机/唤醒命令行工具（HTTP 8767 /sleep /wake）
   requirements.txt       Python 依赖
   *.bat / cast-*.bat     双击启动脚本
 tests/                   mock 接收端与协议回归测试
