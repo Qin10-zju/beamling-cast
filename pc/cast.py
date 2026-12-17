@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Beamling PC 发送端（v0.8.1）
+Beamling PC 发送端（v0.8.2）
   ffmpeg gdigrab 抓主屏 -> H.264（libx264 优先 / NVENC 回退）
   + WASAPI loopback 内录 -> AAC 192k（20ms 小块）
   -> Beamling 私有协议（TCP 8765）推给投影仪上的 Beamling 接收端。
@@ -126,6 +126,7 @@ def feedback_error(code):
         1: "投屏码错误，请核对投影仪屏幕上的 4 位数字",
         2: "投影仪端版本过旧，请先升级接收端",
         3: "投影仪正在被其他设备投屏，请稍后再试",
+        4: "投屏码尝试次数过多，请稍后再试",
     }.get(code, "投影仪拒绝了本次连接")
 
 

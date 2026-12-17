@@ -13,7 +13,7 @@ import android.os.PowerManager;
 import android.util.Log;
 
 /**
- * 接收端常驻前台服务（v0.8.1）：
+ * 接收端常驻前台服务（v0.8.2）：
  *  - 提升进程优先级，尽量在厂商「轻休眠/待机」清后台时存活（lightsleep 模式 Wi-Fi/ADB 仍在线）；
  *  - 持有 WifiLock（HIGH_PERF），待机时保持 Wi-Fi 射频与接收包唤醒能力；
  *  - 投屏连接到来时用带 ACQUIRE_CAUSES_WAKEUP 的 WakeLock 点亮屏幕并保持到会话结束。

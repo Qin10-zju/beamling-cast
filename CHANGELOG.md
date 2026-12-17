@@ -2,6 +2,14 @@
 
 All notable changes to Beamling are documented here.
 
+## v0.8.2 — PIN 防暴力尝试（2026-12-18）
+
+- **接收端 PIN 限速**：同一来源 IP 在 60 秒窗口内输错 5 次投屏码后锁定 30 秒；锁定期间不再校验 PIN，直接回错误反馈 `errCode=4`（发送端显示「投屏码尝试次数过多，请稍后再试」），等待页红胶囊显示剩余秒数（「请 N 秒后再试」）；锁定到期重新计数，成功连接清零。按 IP 记录、最多 64 条并自动清理，不影响其他设备。
+- **发送端错误映射**：PC `cast.py` 与 Android `CastService` 增加 `errCode=4` 的人话提示。
+- 协议帧格式不变（仍为协议 v3），仅新增错误码取值；旧发送端不读反馈时行为仍是断开连接。
+- 真机验证：连续 5 次错码后第 6 次与正确码均 0.3 s 内被 `errCode=4` 拒绝，等待页显示锁定提示；31 s 后正确码恢复正常投屏（116 帧 / 0 丢帧）。
+- 版本：v0.8.2 / versionCode 19。
+
 ## v0.8.1 — 投影仪待机/唤醒 + 接收端常驻服务（2026-12-18）
 
 - **仓库检索优化（2026-12-18）**：GitHub 仓库由 `beamling` 更名为 **`beamling-cast`**（旧链接自动跳转）；简介补充中英文功能关键词，topics 扩到 20 个（screen-mirroring / screen-casting / wireless-display / android-tv / projector / miracast-alternative / airplay-alternative 等）；README 增加中文副标题与检索关键词说明。应用名与包名 `com.beamling.app` 不变。

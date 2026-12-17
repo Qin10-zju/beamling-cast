@@ -50,6 +50,9 @@ import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.SocketTimeoutException;
 import java.util.Collections;
+import java.util.HashMap;
+import java.util.Iterator;
+import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
@@ -58,8 +61,8 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * Beamling 接收端（投影仪/电视）v0.8.1：
- *  - TCP 8765：H.264/H.265 + AAC 硬解显示；单客户端闸门；PIN 投屏码
+ * Beamling 接收端（投影仪/电视）v0.8.2：
+ *  - TCP 8765：H.264/H.265 + AAC 硬解显示；单客户端闸门；PIN 投屏码（同 IP 60s 内错 5 次锁 30s）
  *  - 协议 v0.7：type6 心跳保活（静止画面不产帧也不误判断线）；codecId bit3 协商反馈，
  *              每 200ms 回 36 字节状态包（延迟/队列/needKey/ping 回显/错误码）
  *  - 流阶段阻塞读 + 独立看门狗（杜绝慢网络下 readFully 中途超时）；异常重建解码器
@@ -89,6 +92,20 @@ public class ReceiverActivity extends Activity {
     private int sessionPin = 0;
     private static final long SYNC_DROP_US = 150000L; // 视频落后音频 >150ms 就丢弃不渲染
     private static final long IDLE_TIMEOUT_MS = 6000L; // 完全收不到任何数据（含心跳）多久判对端失联
+
+    // PIN 失败限速（按来源 IP）：60s 窗口内错 5 次锁 30s；成功后清零
+    private static final int PIN_MAX_FAILS = 5;
+    private static final long PIN_FAIL_WINDOW_MS = 60000L;
+    private static final long PIN_LOCK_MS = 30000L;
+    private static final int PIN_MAX_TRACKED_IPS = 64;
+    private final Object pinGuard = new Object();
+    private final HashMap<String, PinFail> pinFails = new HashMap<String, PinFail>();
+
+    private static final class PinFail {
+        int fails;
+        long firstMs;
+        long lockUntilMs;
+    }
 
     private volatile Surface surface;
     private volatile boolean running = true;
@@ -920,7 +937,7 @@ public class ReceiverActivity extends Activity {
         putInt(b, off + 4, (int) v);
     }
 
-    /** 头部校验失败时，若发送端支持反馈则先回错误包（errCode: 1=PIN错 2=旧协议）再断开 */
+    /** 头部校验失败时，若发送端支持反馈则先回错误包（errCode: 1=PIN错 2=旧协议 4=PIN尝试过多锁定）再断开 */
     private static void sendReject(Socket s, int errCode) {
         try {
             byte[] pkt = buildFeedback(2, 0, errCode, -1, 0L, 0L, 0);
@@ -998,6 +1015,62 @@ public class ReceiverActivity extends Activity {
         return b;
     }
 
+    /** 返回该 IP 剩余锁定毫秒数（0=未锁定）；顺带清理过期记录 */
+    private long pinLockRemainingMs(String ip, long now) {
+        synchronized (pinGuard) {
+            PinFail f = pinFails.get(ip);
+            if (f == null) return 0L;
+            if (f.lockUntilMs > now) return f.lockUntilMs - now;
+            if (f.lockUntilMs != 0L) { // 锁定已过期，重新计数
+                pinFails.remove(ip);
+                return 0L;
+            }
+            if (now - f.firstMs > PIN_FAIL_WINDOW_MS) pinFails.remove(ip);
+            return 0L;
+        }
+    }
+
+    /** 记一次 PIN 失败；若因此触发锁定，返回锁定毫秒数（否则 0） */
+    private long notePinFailure(String ip, long now) {
+        synchronized (pinGuard) {
+            PinFail f = pinFails.get(ip);
+            if (f == null) {
+                if (pinFails.size() >= PIN_MAX_TRACKED_IPS) prunePinFails(now);
+                f = new PinFail();
+                f.firstMs = now;
+                pinFails.put(ip, f);
+            } else if (now - f.firstMs > PIN_FAIL_WINDOW_MS) {
+                f.fails = 0;
+                f.firstMs = now;
+                f.lockUntilMs = 0L;
+            }
+            f.fails++;
+            if (f.fails >= PIN_MAX_FAILS) {
+                f.fails = 0;
+                f.firstMs = now;
+                f.lockUntilMs = now + PIN_LOCK_MS;
+                return PIN_LOCK_MS;
+            }
+            return 0L;
+        }
+    }
+
+    private void notePinSuccess(String ip) {
+        synchronized (pinGuard) { pinFails.remove(ip); }
+    }
+
+    private void prunePinFails(long now) {
+        Iterator<Map.Entry<String, PinFail>> it = pinFails.entrySet().iterator();
+        while (it.hasNext()) {
+            PinFail f = it.next().getValue();
+            if ((f.lockUntilMs != 0L && f.lockUntilMs <= now)
+                    || (f.lockUntilMs == 0L && now - f.firstMs > PIN_FAIL_WINDOW_MS)) {
+                it.remove();
+            }
+        }
+        if (pinFails.size() >= PIN_MAX_TRACKED_IPS) pinFails.clear();
+    }
+
     private String handleClient(final Socket s) throws Exception {
         s.setSoTimeout(10000); // 仅 header 阶段：10 秒内必须发来 header
         DataInputStream dis = new DataInputStream(new BufferedInputStream(s.getInputStream(), 1 << 20));
@@ -1028,10 +1101,26 @@ public class ReceiverActivity extends Activity {
             sendReject(s, 2);
             throw new IllegalStateException("需要新版客户端（带投屏码）");
         }
+        String peerIp = s.getInetAddress() != null ? s.getInetAddress().getHostAddress() : "?";
+        long nowMs = System.currentTimeMillis();
+        long lockRem = pinLockRemainingMs(peerIp, nowMs);
+        if (lockRem > 0) {
+            int sec = (int) ((lockRem + 999L) / 1000L);
+            sendReject(s, 4);
+            Log.w(TAG, "pin locked ip=" + peerIp + " remain=" + sec + "s");
+            throw new IllegalStateException("投屏码尝试次数过多，请 " + sec + " 秒后再试");
+        }
         if (gotPin != sessionPin) {
+            long locked = notePinFailure(peerIp, nowMs);
+            if (locked > 0) {
+                sendReject(s, 4);
+                Log.w(TAG, "pin locked after " + PIN_MAX_FAILS + " failures ip=" + peerIp);
+                throw new IllegalStateException("投屏码尝试次数过多，请 " + (PIN_LOCK_MS / 1000) + " 秒后再试");
+            }
             sendReject(s, 1);
             throw new IllegalStateException("投屏码错误");
         }
+        notePinSuccess(peerIp);
 
         // 流阶段：阻塞读 + 独立看门狗（杜绝慢网络 readFully 中途超时造成无声掉线）
         s.setSoTimeout(0);

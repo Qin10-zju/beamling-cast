@@ -15,9 +15,12 @@ does not send telemetry. This document states clearly what it does and does not 
 
 ## Known weaknesses / limitations
 
-1. **PIN brute force**: a LAN attacker can attempt PINs without rate limiting (10,000 combinations,
-   each attempt requires a TCP handshake and header). Mitigation is a roadmap item (rate limit /
-   lockout); until then avoid running the receiver on untrusted networks.
+1. **PIN brute force (mitigated, not eliminated)**: since v0.8.2 the receiver rate-limits failed
+   PINs per source IP: 5 failures within a 60 s window lock that IP for 30 s (subsequent attempts get
+   `errCode=4`; the waiting screen shows the remaining seconds; a successful login clears the counter).
+   This makes online guessing impractical (≈135 guesses/hour per IP), but it is a soft lockout that
+   only affects the offending IP and resets when the lock expires; a 4-digit space is still small, so
+   do not expose the receiver to untrusted networks. There is no global/account lockout by design.
 2. **No transport encryption/integrity**: an on-path attacker can view the screen, inject video or
    send fake feedback packets. Planned opt-in encryption is on the roadmap; it does not exist yet.
 3. **Self-update over HTTP**: a LAN attacker can replace the offered APK with another APK, but

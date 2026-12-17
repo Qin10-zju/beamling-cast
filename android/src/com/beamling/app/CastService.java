@@ -229,6 +229,7 @@ public class CastService extends Service {
             case 1: return "投屏码错误，请核对投影仪屏幕上的 4 位数字";
             case 2: return "投影仪端版本过旧，请先升级接收端";
             case 3: return "投影仪正在被其他设备投屏，请稍后再试";
+            case 4: return "投屏码尝试次数过多，请稍后再试";
             default: return "投影仪拒绝了本次连接";
         }
     }

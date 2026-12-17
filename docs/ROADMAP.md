@@ -5,7 +5,7 @@
       control sheet, 1080p + audio, feedback RTT/latency, wrong-PIN error code, directed-broadcast discovery).
 - [ ] Phone sender on-device regression of the new UI + ABR / need-key feedback path.
 - [ ] Add phone-sender screenshots/video to `docs/images/`.
-- [ ] Rate-limit PIN attempts in the receiver and show lock-out feedback.
+- [x] Rate-limit PIN attempts in the receiver and show lock-out feedback (v0.8.2: 5 fails / 60 s per IP → 30 s lock, `errCode=4`).
 - [ ] Receiver: optional mDNS/SSDP advertisement so Beamling can appear in LAN discovery
       lists on desktop OSes (not a replacement for system Miracast).
 - [ ] PC: mute toggle + volume control in the GUI; automatic mode fallback when the link

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Beamling 桌面投屏控制台 v0.8.1（Canvas 自绘深色界面）
+Beamling 桌面投屏控制台 v0.8.2（Canvas 自绘深色界面）
 - 设置页：探测/选择投影仪、手动 IP、4 格投屏码、三档画质、大按钮、错误横幅
 - 投屏页：脉冲状态 + 大计时 + 2×2 实时指标（延迟/码率/帧率/分辨率）+ 链路健康 + 停止
 - 与 cast.py 子进程通过 `__STAT__ {json}` 行通信，UI 线程只轮询队列（Tk 线程安全）
@@ -32,7 +32,7 @@ STOP_FILE = os.path.join(BASE, ".beamling.stop")
 CFG = os.path.join(BASE, "beamling-gui.json")
 DISCOVERY_PORT = 8766
 CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
-GUI_VERSION = "0.8.1"
+GUI_VERSION = "0.8.2"
 
 W, H = 470, 700
 M = 20          # 左右边距
