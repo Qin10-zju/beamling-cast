@@ -1088,6 +1088,7 @@ public class SenderActivity extends Activity {
         }
         try {
             Intent it = new Intent(this, RemoteActivity.class);
+            it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
             it.putExtra(RemoteActivity.EXTRA_IP, ip);
             it.putExtra(RemoteActivity.EXTRA_PIN, pin);
             it.putExtra(RemoteActivity.EXTRA_NAME, prefs.getString("last_name", ""));

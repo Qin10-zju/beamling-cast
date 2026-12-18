@@ -147,7 +147,9 @@ bytes data[len]
 | `GET /Beamling.apk`（别名 `/MiniCast.apk`、`/beamling.apk`） | `200 application/vnd.android.package-archive`，完整 APK 字节（`Cache-Control: no-store`）。`/MiniCast.apk` 兼容更名前 MiniCast v0.7.0 旧发送端的更新器 |
 | `GET /sleep` | `200 application/json`：`{"ok":true}` 或 `{"ok":false,"error":"no_permission"}`；先回包，随后 `goToSleep()`（需 `DEVICE_POWER`）或 `DevicePolicyManager.lockNow()`（需设备管理激活）让设备进入系统休眠/待机 |
 | `GET /wake` | `200 application/json`：`{"ok":true}`；点亮屏幕 30 秒并拉起接收界面（不建立投屏会话） |
-| `GET /focus` | `200 application/json`：`{"ok":true}` 或 `{"ok":false,"error":"busy_casting\|no_focus_app"}`；等待态下确保 `sys.threeto.bootcompleted=1` 并拉起厂商对焦组件 `com.threeto.autofocus/.MainActivity`（约 11–19 秒，完成后自动回到接收界面）；投屏中拒绝 |
+| `GET /focus` | `200 application/json`：`{"ok":true}` 或 `{"ok":false,"error":"busy_casting\|no_focus_app"}`；等待态下确保 `sys.threeto.bootcompleted=1` 并拉起厂商对焦组件 `com.threeto.autofocus/.MainActivity`（约 10–20 秒，完成后自动回到接收界面）；投屏中拒绝 |
+| `GET /key`（v0.11.0，v0.11.2 修复注入模式） | `200 application/json`：`{"ok":true}` 或 `{"ok":false,"error":"bad_code\|bad_pin\|no_key_inject"}`；参数 `code=<KeyCode>&repeat=<1..20>&pin=<投屏码>`；校验投屏码后：178 → 厂商 `QuickSourceActivity`，2005 → `MainSettings`，其余经 root 辅助进程 `KeyDaemon`（`127.0.0.1:18768` + token 文件校验）以 `INJECT_INPUT_EVENT_MODE_WAIT_FOR_FINISH` 同步注入 `InputManager.injectInputEvent`；键码 141/142（F+/F−）由厂商 WindowManager 识别为 `KEYCODE_FOCUS_UP/DOWN` 驱动对焦电机 |
+| `GET /show`（v0.11.2） | `200 application/json`：`{"ok":true}`；把后台的投影仪 Beamling 接收界面拉回前台（`FLAG_ACTIVITY_REORDER_TO_FRONT`，投屏会话不中断，Surface 重建后自动恢复画面）；手机遥控器「回投屏」按钮使用 |
 | `POST /install`（v0.9.0） | 请求体为原始 APK 字节（`Content-Length` ≤ 16 MiB）。接收端校验：可解析 APK → 包名必须是 `com.beamling.app` → `versionCode` 必须大于已装版本 → 签名必须与已装版本一致；通过后写入 cache 并调起系统安装器（`content://com.beamling.app.update/update.apk`，**需在投影仪上确认**；无静默安装）。响应 `200 application/json`：`{"ok":true,"mode":"prompt","versionCode":N}` 或 `{"ok":false,"error":"bad_apk\|wrong_package\|not_newer\|signature_mismatch\|bad_length\|incomplete\|read_failed\|install_failed"}` |
 | 其它 | `404 text/plain`（v0.10.0 起；此前返回 200 提示文本，曾导致旧客户端把提示当安装包而 SHA 校验失败） |
 

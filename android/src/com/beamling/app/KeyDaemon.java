@@ -1,5 +1,6 @@
 package com.beamling.app;
 
+import android.view.InputDevice;
 import android.view.InputEvent;
 import android.view.KeyEvent;
 
@@ -94,10 +95,17 @@ public class KeyDaemon {
                             continue;
                         }
                         try {
+                            // v0.11.2: 必须用 WAIT_FOR_FINISH(1) 同步注入 + SOURCE_KEYBOARD，否则非全局键
+                            // （方向/OK/菜单/返回等）会被 InputDispatcher 以 "Asynchronous input event injection failed" 丢弃
                             for (int i = 0; i < repeat; i++) {
-                                inject.invoke(inputManager, new KeyEvent(KeyEvent.ACTION_DOWN, code), 0);
+                                long now = android.os.SystemClock.uptimeMillis();
+                                KeyEvent down = new KeyEvent(now, now, KeyEvent.ACTION_DOWN, code, 0, 0, -1, 0, 0);
+                                down.setSource(InputDevice.SOURCE_KEYBOARD);
+                                inject.invoke(inputManager, down, 1);
                                 Thread.sleep(16);
-                                inject.invoke(inputManager, new KeyEvent(KeyEvent.ACTION_UP, code), 0);
+                                KeyEvent up = new KeyEvent(now, android.os.SystemClock.uptimeMillis(), KeyEvent.ACTION_UP, code, 0, 0, -1, 0, 0);
+                                up.setSource(InputDevice.SOURCE_KEYBOARD);
+                                inject.invoke(inputManager, up, 1);
                                 if (i + 1 < repeat) Thread.sleep(gap > 0 ? gap : 50);
                             }
                             os.write("ok\n".getBytes("UTF-8"));

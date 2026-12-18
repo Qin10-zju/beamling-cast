@@ -1055,8 +1055,25 @@ public class ReceiverActivity extends Activity {
             out.write(head.getBytes("UTF-8"));
             out.write(body);
             out.flush();
+        } else if ("/show".equals(path)) {
+            // 手机遥控器「回投屏」：把后台的 Beamling 接收界面拉回前台（投屏会话不中断，Surface 重建后自动恢复画面）
+            boolean ok = true;
+            try {
+                ReceiverService.wakeTemporarily();
+                bringToFront();
+            } catch (Exception e) {
+                ok = false;
+                Log.w(TAG, "/show failed", e);
+            }
+            byte[] body = ("{\"ok\":" + ok + "}").getBytes("UTF-8");
+            String head = "HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\n"
+                    + "Cache-Control: no-store\r\n"
+                    + "Content-Length: " + body.length + "\r\nConnection: close\r\n\r\n";
+            out.write(head.getBytes("UTF-8"));
+            out.write(body);
+            out.flush();
         } else {
-            byte[] body = "Not Found. Beamling HTTP server: GET /version /Beamling.apk /sleep /wake /focus; POST /install".getBytes("UTF-8");
+            byte[] body = "Not Found. Beamling HTTP server: GET /version /Beamling.apk /sleep /wake /focus /show /key; POST /install".getBytes("UTF-8");
             String head = "HTTP/1.1 404 Not Found\r\nContent-Type: text/plain; charset=utf-8\r\n"
                     + "Content-Length: " + body.length + "\r\nConnection: close\r\n\r\n";
             out.write(head.getBytes("UTF-8"));

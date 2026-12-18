@@ -2,6 +2,14 @@
 
 All notable changes to Beamling are documented here.
 
+## v0.11.2 — 遥控器改为可拖动悬浮卡片 + 修复方向键注入 + 一键回投屏（2026-12-19）
+
+- **修复方向/OK/返回/菜单等按键不生效**：`KeyDaemon` 原来用 `injectInputEvent(..., 0)`（ASYNC）注入，厂商 ROM 的 `InputDispatcher` 报 `Asynchronous input event injection failed` 并丢弃（只有 HOME/音量/对焦等全局键被 WindowManager 拦截才生效）。改为 `WAIT_FOR_FINISH(1)` 同步注入，并用 `SOURCE_KEYBOARD`；实测投影仪桌面焦点可用方向键移动、`totti dispatchKeyEvent : 22`。
+- **悬浮遥控卡片**：`RemoteActivity` 改为 `Theme.Translucent.NoTitleBar` 透明悬浮窗，初始贴屏幕右下（宽约屏宽 62%，夹在 196–244dp），圆角深色卡片 + 顶部「⠿ 遥控器 · 按住拖动」手柄（拖动基于 `BOTTOM|END` 偏移、夹在屏幕内）+ ✕ 关闭；从发送页「遥控器」按钮以 `NEW_TASK|SINGLE_TOP` 打开，盖在 Beamling 页面上，不遮住整屏。布局保持实体遥控器复刻并整体缩小，一屏完整可见。
+- **一键回投屏（`GET /show?pin=`）**：接收端新增 `/show`，调用 `ReceiverService.wakeTemporarily()` + `bringToFront()`（`REORDER_TO_FRONT`）把后台的接收界面拉回前台，投屏会话不中断、Surface 重建后自动恢复。卡片底部新增「回投屏 / 对焦 / 设置」一行。实测：PC 投屏中注入 HOME 切到桌面（会话保持）→ `/show` 后 `ReceiverActivity` 回前台，日志 `surface changed, rebind decoder` → `video decoder started`，发送端继续出帧 431 帧正常结束。
+- 版本：v0.11.2 / versionCode 30；协议不变（HTTP 新增 `/show`）。
+- 验证：投影仪 `/version` 返回 30/0.11.2；`/key?code=22` 注入后桌面焦点移动；悬浮卡片截图（右下 62% 宽）与拖动后截图正常；`tests/test_pc.py` 5/5 PASS、GUI `--smoke` 通过。
+
 ## v0.11.1 — 遥控模拟器复刻实体遥控器布局（2026-12-19）
 
 - **手机遥控界面重做**：按投影仪实体遥控器自上而下复刻——顶部「电源 / 信号源」（中间为装饰麦克风孔），自绘圆形方向键 + 中央 OK（按方位判定、边界内滑动可切换按键、分区高亮、长按连发），「返回 / 菜单」（原语音麦克风按钮已省略），底部三列：音量摇杆（音量+/音量−）、主页 + 静音、F+ / F− 手动对焦摇杆（长按连发）。
