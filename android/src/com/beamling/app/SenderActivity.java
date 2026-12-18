@@ -25,6 +25,7 @@ import android.text.InputType;
 import android.text.TextWatcher;
 import android.util.Log;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
@@ -130,7 +131,7 @@ public class SenderActivity extends Activity {
     private Handler handler = new Handler(Looper.getMainLooper());
     private ScrollView scroll;
     private LinearLayout headerTitle;
-    private TextView remoteBtn;
+    private TextView remoteFab;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -177,6 +178,7 @@ public class SenderActivity extends Activity {
                 Gravity.TOP | Gravity.CENTER_HORIZONTAL));
         root.addView(scroll, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        buildRemoteFab(root);
         setContentView(root);
 
         refreshQualityUi();
@@ -191,6 +193,57 @@ public class SenderActivity extends Activity {
             if (!onWifi()) showBanner("未连接 WiFi：请先连接投影仪所在的同一 WiFi", false);
             startDiscovery();
         }
+    }
+
+    // ================= v0.11.4：右侧贴边可上下拖动的悬浮「遥控」按钮（右手拇指区） =================
+    private void buildRemoteFab(final FrameLayout root) {
+        final int size = Ui.dp(this, 54);
+        remoteFab = Ui.text(this, "遥控", 12.5f, 0xFFFFFFFF, Ui.W_BOLD);
+        remoteFab.setGravity(Gravity.CENTER);
+        remoteFab.setBackground(Ui.ripple(this,
+                Ui.gradientV(this, Ui.ACCENT, Ui.ACCENT2, size / 2f, 1.2f, 0x55FFFFFF), size / 2f, 0x66FFFFFF));
+        remoteFab.setElevation(Ui.dp(this, 8));
+        remoteFab.setClickable(true);
+        final FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(size, size);
+        lp.gravity = Gravity.END | Gravity.TOP;
+        lp.rightMargin = Ui.dp(this, 4);
+        final int screenH = getResources().getDisplayMetrics().heightPixels;
+        lp.topMargin = (int) (screenH * 0.66f) - size / 2;
+        root.addView(remoteFab, lp);
+
+        final int minTop = Ui.dp(this, 40);
+        final int maxTop = Math.max(minTop, screenH - Ui.dp(this, 64) - size);
+        remoteFab.setOnTouchListener(new View.OnTouchListener() {
+            float downRawY;
+            int startTop;
+            boolean moved;
+
+            @Override public boolean onTouch(View v, MotionEvent e) {
+                int a = e.getActionMasked();
+                if (a == MotionEvent.ACTION_DOWN) {
+                    downRawY = e.getRawY();
+                    startTop = lp.topMargin;
+                    moved = false;
+                    v.setAlpha(0.85f);
+                    return true;
+                }
+                if (a == MotionEvent.ACTION_MOVE) {
+                    int dy = Math.round(e.getRawY() - downRawY);
+                    if (Math.abs(dy) > Ui.dp(SenderActivity.this, 8)) moved = true;
+                    if (moved) {
+                        lp.topMargin = Math.max(minTop, Math.min(maxTop, startTop + dy));
+                        remoteFab.setLayoutParams(lp);
+                    }
+                    return true;
+                }
+                if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) {
+                    v.setAlpha(1f);
+                    if (!moved && a == MotionEvent.ACTION_UP) openRemote();
+                    return true;
+                }
+                return false;
+            }
+        });
     }
 
     private String versionName() {
@@ -219,17 +272,6 @@ public class SenderActivity extends Activity {
         updateBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { checkUpdate(); }
         });
-        remoteBtn = Ui.text(this, "遥控器", 12, 0xFF9DBBFF, Ui.W_MED);
-        remoteBtn.setPadding(Ui.dp(this, 11), Ui.dp(this, 6), Ui.dp(this, 11), Ui.dp(this, 6));
-        remoteBtn.setBackground(Ui.ripple(this, Ui.round(this, Ui.ACCENT_TINT, 100), 100, 0x33FFFFFF));
-        remoteBtn.setClickable(true);
-        remoteBtn.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { openRemote(); }
-        });
-        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        rlp.rightMargin = Ui.dp(this, 6);
-        brand.addView(remoteBtn, rlp);
         brand.addView(updateBtn);
         parent.addView(brand);
 

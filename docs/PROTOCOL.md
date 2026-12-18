@@ -167,6 +167,8 @@ bytes data[len]
 - 若设备 `persist.sys.suspend.mode=lightsleep` 且接收端未被息屏强杀，`/sleep` 后 Wi-Fi 仍在线、8765/8767 继续监听，随后可直接投屏或 `/wake`。
 - 普通安装且未激活设备管理时 `/sleep` 返回 `no_permission`；未开启轻休眠（`shutdown`）时待机等同于关机，网络断开。
 
+手动对焦 F+/F− 注入（v0.11.4）：`/key?code=141|142` 不再是一次 16ms 轻点，而是 `DOWN(repeat 0) → 4×重复 DOWN(repeat 1..4，间隔 45ms) → UP` 约 200ms 的序列。投影仪厂商 `PhoneWindowManager` 对 141/142 仅在 `repeatCount<5` 时写 `sys.lzn.motor.action=1/2` 并广播 `action.eostek.adjtfocus(action=1/2)`，抬起广播 action=3 让参照图保持约 1.5s；`EostekSystemService` 线程 100ms 轮询才显示 FOCUS 参照图，所以按下需保持 ≥100ms。手机端 F+/F− 按住时每 ~200ms 发一次该序列。
+
 远程启动投影仪 Beamling（v0.11.3，root 辅助进程 LAN 8768）：
 - 投影仪端 Beamling 完全没启动（8767 无监听）时，`GET /show` 不可达；手机改连 `投影仪IP:8768` 发送一行 TCP 文本 `LAUNCH pin=<4位投屏码>`。
 - 投影仪端 init 服务 `beamling_keyd`（root，`KeyDaemon`）读取 App 保存的投屏码（`/data/data/com.beamling.app/shared_prefs/beamling_recv.xml`，5 秒缓存）校验；每 IP 60 秒内错 5 次锁 30 秒。

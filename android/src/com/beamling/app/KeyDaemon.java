@@ -257,16 +257,42 @@ public class KeyDaemon {
                         try {
                             // v0.11.2: 必须用 WAIT_FOR_FINISH(1) 同步注入 + SOURCE_KEYBOARD，否则非全局键
                             // （方向/OK/菜单/返回等）会被 InputDispatcher 以 "Asynchronous input event injection failed" 丢弃
-                            for (int i = 0; i < repeat; i++) {
-                                long now = android.os.SystemClock.uptimeMillis();
-                                KeyEvent down = new KeyEvent(now, now, KeyEvent.ACTION_DOWN, code, 0, 0, -1, 0, 0);
-                                down.setSource(InputDevice.SOURCE_KEYBOARD);
-                                inject.invoke(inputManager, down, 1);
-                                Thread.sleep(16);
-                                KeyEvent up = new KeyEvent(now, android.os.SystemClock.uptimeMillis(), KeyEvent.ACTION_UP, code, 0, 0, -1, 0, 0);
-                                up.setSource(InputDevice.SOURCE_KEYBOARD);
-                                inject.invoke(inputManager, up, 1);
-                                if (i + 1 < repeat) Thread.sleep(gap > 0 ? gap : 50);
+                            if (code == 141 || code == 142) {
+                                // v0.11.4 F+ / F- 手动对焦：厂商 PhoneWindowManager 在 ACTION_DOWN/重复事件
+                                // （repeatCount<5）时写 sys.lzn.motor.action 并广播 action=1/2 让对焦参照图显示；
+                                // 只有按下保持 >~100ms（Eostek 服务 100ms 轮询）才看得到参照图。模拟实体按键：
+                                // DOWN(repeat 0) + 4 个重复 DOWN(repeat 1..4, 45ms 间隔) + UP，共约 200ms。
+                                for (int i = 0; i < repeat; i++) {
+                                    long dt = android.os.SystemClock.uptimeMillis();
+                                    KeyEvent d0 = new KeyEvent(dt, dt, KeyEvent.ACTION_DOWN, code, 0, 0, -1, 0, 0);
+                                    d0.setSource(InputDevice.SOURCE_KEYBOARD);
+                                    inject.invoke(inputManager, d0, 1);
+                                    Thread.sleep(12);
+                                    for (int rc = 1; rc <= 4; rc++) {
+                                        long t = android.os.SystemClock.uptimeMillis();
+                                        KeyEvent ev = new KeyEvent(dt, t, KeyEvent.ACTION_DOWN, code, rc, 0, -1, 0, 0);
+                                        ev.setSource(InputDevice.SOURCE_KEYBOARD);
+                                        inject.invoke(inputManager, ev, 1);
+                                        Thread.sleep(45);
+                                    }
+                                    long ut = android.os.SystemClock.uptimeMillis();
+                                    KeyEvent up = new KeyEvent(dt, ut, KeyEvent.ACTION_UP, code, 0, 0, -1, 0, 0);
+                                    up.setSource(InputDevice.SOURCE_KEYBOARD);
+                                    inject.invoke(inputManager, up, 1);
+                                    if (i + 1 < repeat) Thread.sleep(gap > 0 ? gap : 80);
+                                }
+                            } else {
+                                for (int i = 0; i < repeat; i++) {
+                                    long now = android.os.SystemClock.uptimeMillis();
+                                    KeyEvent down = new KeyEvent(now, now, KeyEvent.ACTION_DOWN, code, 0, 0, -1, 0, 0);
+                                    down.setSource(InputDevice.SOURCE_KEYBOARD);
+                                    inject.invoke(inputManager, down, 1);
+                                    Thread.sleep(16);
+                                    KeyEvent up = new KeyEvent(now, android.os.SystemClock.uptimeMillis(), KeyEvent.ACTION_UP, code, 0, 0, -1, 0, 0);
+                                    up.setSource(InputDevice.SOURCE_KEYBOARD);
+                                    inject.invoke(inputManager, up, 1);
+                                    if (i + 1 < repeat) Thread.sleep(gap > 0 ? gap : 50);
+                                }
                             }
                             os.write("ok\n".getBytes("UTF-8"));
                         } catch (Throwable t) {

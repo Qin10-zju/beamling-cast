@@ -2,6 +2,14 @@
 
 All notable changes to Beamling are documented here.
 
+## v0.11.4 — 虚拟遥控 F+/F− 调焦手感复刻实体 + 右侧可拖动悬浮「遥控」圆钮 + PC 控制台补齐对焦/投屏界面（2026-12-19）
+
+- **F+ / F− 调焦参照图与灵敏度修复**：拆厂商 `PhoneWindowManager`（`services.jar`）确认 141/142 处理逻辑——`repeatCount<5` 时写 `sys.lzn.motor.action=1/2` 并广播 `action.eostek.adjtfocus(action=1/2)`，抬起广播 action=3；`EostekSystemService` 线程 100ms 轮询才显示 `AdjustFocusView` 参照图。之前虚拟遥控只注入 16ms 的 DOWN+UP，Eostek 线程常常错过按下态（参照图不出现），也只写 1 次电机动作（偏不灵敏）。`KeyDaemon` 对 141/142 改为注入物理按键序列：DOWN(repeat 0) → 4×重复 DOWN(repeat 1..4，45ms 间隔) → UP（约 200ms，电机动作写 5 次）；`RemoteActivity` 的 F+/F− 按住时每 ~200ms 循环发送该序列（串行等回包），单次点按也稳定显示 FOCUS 参照图 ~1.5s。
+- **遥控入口改右侧贴边悬浮圆钮**：`SenderActivity` 撤掉顶栏「遥控器」胶囊，改为 root 上叠放的 54dp 圆形「遥控」悬浮按钮（渐变蓝紫、阴影），默认位于屏高约 66% 的右边缘（右手拇指区），可在右侧上下拖动（夹在状态栏与底部导航栏之间），点按打开遥控悬浮卡片；准备页与投屏仪表盘都常驻可点。
+- **Windows 控制台补齐投影仪控制**：`pc/cast_gui.py` 投影仪行新增「对焦」「投屏界面」按钮（与手机同款）：`/focus`；`投屏界面` 先 `GET /show?pin=`，连不上/`bad_pin` 处理，再回退 LAN 8768 `LAUNCH pin=`（`socket` 直接连接，PIN 校验与锁定提示一致）。
+- 版本：v0.11.4 / versionCode 32；协议帧不变。
+- 验证：投影仪重启后 `/version` 32/0.11.4；`/key?code=141` 单次 → logcat `EOSTEK KEYCODE_FOCUS_UP` ×6、`AdjustFocusController: showWindow cmd: 3` ×6，截图稳定出现「闪菲智能 ==FOCUS==」参照图；虚拟遥控长按 F+ 0.9s → 4 次注入（24 次 FOCUS 事件、7 次 cmd 3），参照图持续显示；发送页 720×1280 截图：顶栏只剩「检查更新」，右侧「遥控」圆钮约 62%–66% 屏高位置，可上下拖动，点按打开遥控卡片；PC 控制台逻辑与手机共用同一接口（`--smoke` 通过）；`tests/test_pc.py` 5/5 PASS。
+
 ## v0.11.3 — 手机远程启动投影仪 Beamling + `/show` 校验 PIN 与后台启动兜底（2026-12-19）
 
 - **投影仪没启动 Beamling 也能远程打开**：投影仪端 `KeyDaemon`（root，init 服务 `beamling_keyd`）新增 LAN 监听 `0.0.0.0:8768`，接受一行 `LAUNCH pin=<4位投屏码>`；读取 App `shared_prefs/beamling_recv.xml` 的投屏码校验（每 IP 60s 内错 5 次锁 30s），通过后 `am start -n com.beamling.app/.ReceiverActivity` 拉起/切回接收界面；回复 `ok / bad_pin / locked / err`。实测进程被 kill 后（8767 无监听）8768 返回 ok，约 1–3 秒后接收界面到前台、8767 恢复监听。

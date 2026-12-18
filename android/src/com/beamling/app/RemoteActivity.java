@@ -366,8 +366,78 @@ public class RemoteActivity extends Activity {
         b.setGravity(Gravity.CENTER);
         b.setClickable(true);
         b.setBackground(Ui.ripple(this, Ui.round(this, 0x00FFFFFF, 22), 22, 0x33FFFFFF));
-        bindRepeat(b, code);
+        if (code == K_FOCUS_PLUS || code == K_FOCUS_MINUS) bindFocusHold(b, code);
+        else bindRepeat(b, code);
         return b;
+    }
+
+    /**
+     * F+ / F− 手动对焦：按住时循环发送「按下并保持约 200ms」的物理按键脉冲（详见 KeyDaemon 141/142 分支）。
+     * 每次脉冲让投影仪写 sys.lzn.motor.action 多次并显示对焦参照图（厂商服务 100ms 轮询，短按 16ms 看不到参照图）。
+     */
+    private void bindFocusHold(final View v, final int code) {
+        final boolean[] held = new boolean[1];
+        v.setOnTouchListener(new View.OnTouchListener() {
+            @Override public boolean onTouch(View view, MotionEvent e) {
+                int a = e.getActionMasked();
+                if (a == MotionEvent.ACTION_DOWN) {
+                    view.setPressed(true);
+                    if (!held[0]) {
+                        held[0] = true;
+                        final boolean[] flag = held;
+                        pool.execute(new Runnable() {
+                            @Override public void run() { focusHoldLoop(code, flag); }
+                        });
+                    }
+                    return true;
+                }
+                if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) {
+                    view.setPressed(false);
+                    held[0] = false;
+                    return true;
+                }
+                return false;
+            }
+        });
+    }
+
+    private void focusHoldLoop(int code, boolean[] held) {
+        if (ip.isEmpty()) { flash("请先选择投影仪并填写 IP", true); return; }
+        if (pin.length() != 4) { flash("缺少 4 位投屏码，无法验证遥控请求", true); return; }
+        boolean first = true;
+        while (held[0]) {
+            HttpURLConnection conn = null;
+            try {
+                String url = "http://" + ip + ":" + port + "/key?code=" + code
+                        + "&repeat=1&pin=" + URLEncoder.encode(pin, "UTF-8");
+                conn = (HttpURLConnection) new URL(url).openConnection();
+                conn.setConnectTimeout(1200);
+                conn.setReadTimeout(2600);
+                conn.setRequestMethod("GET");
+                String body = readBody(conn);
+                if (!body.contains("\"ok\":true")) {
+                    flash(keyError(body), true);
+                    return;
+                }
+                if (first) {
+                    flash("已发送：" + labelFor(code), false);
+                    first = false;
+                }
+            } catch (Exception e) {
+                flash("无法连接投影仪（" + (e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage()) + "）", true);
+                return;
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+            try { Thread.sleep(30); } catch (Exception ignore) { return; }
+        }
+    }
+
+    private static String keyError(String body) {
+        if (body.contains("no_key_inject")) return "投影仪未允许按键注入（需 root/已配置 su）";
+        if (body.contains("bad_pin")) return "投屏码不匹配，请在发送页更新投屏码";
+        if (body.contains("busy")) return "投影仪正忙，请稍后再试";
+        return "投影仪未响应遥控请求";
     }
 
     /** 长按连发：按下立即发一次，420ms 后每 120ms 重发 */

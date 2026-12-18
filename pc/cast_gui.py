@@ -406,16 +406,18 @@ class App:
         self.txt((sx1 + sx2) / 2.0, y + 5, sb, 11, "#9DBBFF", "bold", anchor="center")
         if not self.discovering and self.phase == "setup":
             self.region(sx1, y - 7, sx2, y + 17, "search", self.start_discover)
-        # 投影仪待机 / 唤醒（HTTP 8767；接收端需激活设备管理并支持轻休眠）
+        # 投影仪控制（HTTP 8767 / LAN 8768；接收端待机关联设备管理，启动/切回需 v0.11.3+ 辅助）
         has_ip = bool(self.ip.strip())
-        pw_w, pw_gap = 40, 6
-        p_wake_x2 = sx1 - 8
-        p_wake_x1 = p_wake_x2 - pw_w
-        p_sleep_x2 = p_wake_x1 - pw_gap
-        p_sleep_x1 = p_sleep_x2 - pw_w
-        for rid, label, bx1, bx2, cb in (
-                ("psleep", "待机", p_sleep_x1, p_sleep_x2, lambda: self.projector_ctl("sleep")),
-                ("pwake", "唤醒", p_wake_x1, p_wake_x2, lambda: self.projector_ctl("wake"))):
+        pw_gap = 5
+        xr = sx1 - 8
+        ctl_btns = (
+            ("psleep", "待机", 34, lambda: self.projector_ctl("sleep")),
+            ("pwake", "唤醒", 34, lambda: self.projector_ctl("wake")),
+            ("pfocus", "对焦", 34, lambda: self.projector_ctl("focus")),
+            ("pshow", "投屏界面", 58, lambda: self.projector_ctl("show")),
+        )
+        for rid, label, bw, cb in reversed(ctl_btns):
+            bx1, bx2 = xr - bw, xr
             hov = self.hover == rid and has_ip
             self.rr(bx1, y - 7, bx2, y + 17, 12, fill="#1D355F" if hov else "#111A28",
                     outline=C_ACCENT if hov else C_STROKE)
@@ -423,6 +425,7 @@ class App:
                      "#CFE0FF" if has_ip else "#3E4C63", "bold", anchor="center")
             if has_ip:
                 self.region(bx1, y - 7, bx2, y + 17, rid, cb)
+            xr = bx1 - pw_gap
         y += 24
 
         # 设备卡片高度预估
@@ -731,31 +734,92 @@ class App:
 
     # ---------- 发现 ----------
     def projector_ctl(self, action):
-        """向接收端 HTTP 8767 发送 /sleep 或 /wake（轻休眠待机 / 唤醒）。"""
+        """投影仪控制（HTTP 8767）：待机 / 唤醒 / 自动对焦 / 打开投屏界面。
+        打开投屏界面先 GET /show?pin=，连不上（Beamling 没运行）再走投影仪 LAN 8768 的 LAUNCH pin=（v0.11.3+）。"""
         ip = self.ip.strip()
         if not ip:
             self.error = "先选择投影仪或输入 IP"
             self.redraw()
             return
+        pin = (self.pin or "").strip()
         self.error = ""
-        self.notice = "正在让投影仪进入待机…" if action == "sleep" else "正在唤醒投影仪…"
+        self.notice = {
+            "sleep": "正在让投影仪进入待机…",
+            "wake": "正在唤醒投影仪…",
+            "focus": "正在通知投影仪自动对焦…",
+            "show": "正在打开投影仪 Beamling 画面…",
+        }.get(action, "正在发送指令…")
         self.redraw()
+
+        def lan_launch(pin4):
+            sk = socket.socket()
+            try:
+                sk.settimeout(1.2)
+                sk.connect((ip, 8768))
+                sk.settimeout(6.0)
+                sk.sendall(("LAUNCH pin=%s\n" % pin4).encode("utf-8"))
+                return sk.recv(32).decode("utf-8", "replace").strip()
+            finally:
+                try:
+                    sk.close()
+                except Exception:
+                    pass
 
         def work():
             import urllib.request
+            if action == "show":
+                if len(pin) != 4:
+                    self.uiq.put(("error", "先填写 4 位投屏码，再打开投影仪投屏界面"))
+                    return
+                try:
+                    with urllib.request.urlopen(
+                            "http://%s:8767/show?pin=%s" % (ip, pin), timeout=2.4) as r:
+                        body = r.read().decode("utf-8", "replace")
+                    js = json.loads(body) if body.strip().startswith("{") else {}
+                    if js.get("ok"):
+                        self.uiq.put(("notice", "已切回投影仪 Beamling 画面"))
+                        return
+                    if js.get("error") == "bad_pin":
+                        self.uiq.put(("error", "投屏码不匹配，请核对投影仪屏幕上的 4 位数字"))
+                        return
+                except Exception:
+                    pass
+                try:
+                    rep = lan_launch(pin)
+                except Exception:
+                    rep = "no_helper"
+                if rep == "ok":
+                    self.uiq.put(("notice", "已启动投影仪 Beamling（投屏接收界面已打开）"))
+                elif rep == "bad_pin":
+                    self.uiq.put(("error", "投屏码不匹配，请核对投影仪屏幕上的 4 位数字"))
+                elif rep == "locked":
+                    self.uiq.put(("error", "投屏码错误次数过多，投影仪已暂时锁定，请约 30 秒后再试"))
+                elif rep == "no_helper":
+                    self.uiq.put(("error", "投影仪未运行 Beamling，且未安装启动辅助（需投影仪端 v0.11.3+）"))
+                else:
+                    self.uiq.put(("error", "无法连接投影仪（可能已关机或不在同一 WiFi）"))
+                return
             url = "http://%s:8767/%s" % (ip, action)
             try:
                 with urllib.request.urlopen(url, timeout=4.5) as r:
                     body = r.read().decode("utf-8", "replace")
                 js = json.loads(body) if body.strip().startswith("{") else {}
                 if js.get("ok"):
-                    msg = ("投影仪已进入轻休眠待机（Wi‑Fi 保持，投屏会自动唤醒）" if action == "sleep"
-                           else "投影仪已唤醒")
+                    if action == "sleep":
+                        msg = "投影仪已进入轻休眠待机（Wi‑Fi 保持，投屏会自动唤醒）"
+                    elif action == "wake":
+                        msg = "投影仪已唤醒"
+                    else:
+                        msg = "已发送自动对焦指令（约 10–20 秒完成）"
                     self.uiq.put(("notice", msg))
                 else:
                     err = js.get("error", "unknown")
                     if err == "no_permission":
                         tip = "接收端未授权待机控制：需在投影仪上激活 Beamling 设备管理（或系统启用轻休眠）"
+                    elif err == "busy_casting":
+                        tip = "投影仪正在投屏，无法自动对焦（请先停止投屏）"
+                    elif err == "no_focus_app":
+                        tip = "这台投影仪不支持软件自动对焦（未找到厂商对焦组件）"
                     else:
                         tip = "投影仪返回错误：" + err
                     self.uiq.put(("error", tip))
