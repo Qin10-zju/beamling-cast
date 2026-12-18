@@ -2,6 +2,14 @@
 
 All notable changes to Beamling are documented here.
 
+## v0.11.1 — 遥控模拟器复刻实体遥控器布局（2026-12-19）
+
+- **手机遥控界面重做**：按投影仪实体遥控器自上而下复刻——顶部「电源 / 信号源」（中间为装饰麦克风孔），自绘圆形方向键 + 中央 OK（按方位判定、边界内滑动可切换按键、分区高亮、长按连发），「返回 / 菜单」（原语音麦克风按钮已省略），底部三列：音量摇杆（音量+/音量−）、主页 + 静音、F+ / F− 手动对焦摇杆（长按连发）。
+- **F+ / F− 手动对焦恢复**：新增键码 `141`（F+，厂商 `KEYCODE_FOCUS_UP`）/ `142`（F−，`KEYCODE_FOCUS_DOWN`），经 `/key` 注入后由投影仪厂商 WindowManager 发 `action.eostek.adjtfocus` 驱动对焦电机；不再用「自动对焦」替代实体 F+/F− 键。
+- **扩展行**：实体遥控器没有的「设置」（厂商设置页）与「自动对焦」（`GET /focus`，约 10–20 秒）保留在遥控器机身下方；并压缩机身尺寸，360×640dp 一屏可完整看到整只遥控器。
+- 版本：v0.11.1 / versionCode 29；协议不变。
+- 验证：投影仪 720×1280@320dpi 实拍确认布局与实体遥控器一致；模拟器内点按 电源/方向/OK/音量/F+ 经 `/key` 注入成功（`remote key injected code=141/19/23/24`，厂商日志 `EOSTEK KEYCODE_FOCUS_UP`；音量 4→5→1→0）；`tests/test_pc.py` 5/5 PASS、GUI `--smoke` 通过。
+
 ## v0.11.0 — 手机遥控模拟器 + 投屏中 UI 增强 + 后台投屏验证（2026-12-19）
 
 - **遥控模拟器（手机端 + 接收端 `/key`）**：新增 `RemoteActivity`（电源/信号源/设置/方向+OK/返回/主页/菜单/音量±/静音/自动对焦；方向与音量长按连发）；接收端 HTTP 8767 新增 `GET /key?code=<KeyCode>&repeat=<1..20>&pin=<4位投屏码>`，校验投屏码后经 root 辅助进程（`KeyDaemon`，只监听 `127.0.0.1:18768`，token 文件 `/data/misc/beamling_key_token` 仅 root 与 Beamling 可读）用 `InputManager.injectInputEvent` 注入按键；信号源（178）与设置（2005）直接拉起厂商 `QuickSourceActivity` / `MainSettings`。普通安装无注入权限时降级支持音量/静音/主页/信号源/设置/自动对焦。
