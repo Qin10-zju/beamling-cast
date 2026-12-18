@@ -29,10 +29,11 @@ from tkinter import messagebox
 BASE = os.path.dirname(os.path.abspath(__file__))
 CAST = os.path.join(BASE, "cast.py")
 STOP_FILE = os.path.join(BASE, ".beamling.stop")
+MODE_FILE = os.path.join(BASE, ".beamling.mode")
 CFG = os.path.join(BASE, "beamling-gui.json")
 DISCOVERY_PORT = 8766
 CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
-GUI_VERSION = "0.9.1"
+GUI_VERSION = "0.11.5"
 
 W, H = 470, 700
 M = 20          # 左右边距
@@ -640,6 +641,26 @@ class App:
             self.txt(cx + 14, cy + 32, val, 20 if len(val) <= 10 else 17, col, "bold")
         y += 2 * ch + gap + 12
 
+        # 投屏中画质热切换（GUI 写控制文件，cast.py 重建编码器并下发 type5 重配置）
+        self.txt(M, y, "画 质 · 投屏中可切换", 10.5, C_SUB, "bold")
+        y += 20
+        qgap = 8
+        qtw = (INNER - 2 * qgap) / 3.0
+        qth = 40
+        active_mode = st.get("mode") or self.mode
+        for i, (key, name, _, _) in enumerate(MODES):
+            qx = M + i * (qtw + qgap)
+            sel = key == active_mode
+            rid = "castmode:" + key
+            hov = self.hover == rid
+            self.rr(qx, y, qx + qtw, y + qth, 12,
+                    fill="#172947" if sel else (C_CARD2 if hov else "#111A28"),
+                    outline=C_ACCENT if sel else C_SOFT, width=1.6 if sel else 1)
+            self.txt(qx + qtw / 2.0, y + qth / 2.0, name, 12.5,
+                     C_TEXT if sel else C_SUB, "bold", anchor="center")
+            self.region(qx, y, qx + qtw, y + qth, rid, lambda k=key: self.set_mode(k))
+        y += qth + 12
+
         # 停止按钮
         hov = self.hover == "stop"
         dis = self.stopping
@@ -663,6 +684,14 @@ class App:
     def set_mode(self, k):
         self.mode = k
         self.save()
+        if self.phase == "run":
+            # 投屏中直接改控制文件，cast.py 主循环热切换（不结束会话）
+            try:
+                with open(MODE_FILE, "w", encoding="utf-8") as f:
+                    f.write(k)
+                self.notice = "正在切换为「" + self.mode_name() + "」…"
+            except Exception as e:
+                self.error = "画质切换失败：" + str(e)
         self.redraw()
 
     def choose_device(self, ip):
@@ -954,7 +983,7 @@ class App:
         port = self.device_ports.get(ip, 8765)
         args = [self.cast_python, "-u", CAST, "--mode", self.mode, "--pin", self.pin,
                 "--ip", ip, "--port", str(port), "--screen", "auto", "--stats-json",
-                "--stop-file", STOP_FILE]
+                "--stop-file", STOP_FILE, "--control-file", MODE_FILE]
         try:
             proc = subprocess.Popen(args, cwd=BASE, stdin=subprocess.DEVNULL,
                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT,

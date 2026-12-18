@@ -2,6 +2,17 @@
 
 All notable changes to Beamling are documented here.
 
+## v0.11.5 — 投屏中画质热切换 + 扫码/遥控/等待页全量审查落地（2026-12-19）
+
+- **投屏中直接切换画质（手机 + Windows 两端对齐）**：手机端 `SenderActivity` 投屏仪表盘新增「画质」三段控件（流畅/标准/超清），`switchCastQuality()` 调 `CastService.requestQuality()`；`CastService` 增加 `curQuality` / `pendingQuality` / `qualityParams()`，把原本「旋转才重建编码器」的主循环泛化为「旋转或画质变化都重建」——复用同一个 `VirtualDisplay`（`setSurface`/`resize`）、新建 `MediaCodec`、重发 `type 5` 重配置，录屏授权与投屏码全程不中断。Windows 端 `pc/cast.py` 新增 `--control-file`，每 0.3 s 读档位名；变化时重建 ffmpeg 命令、清空队列与 SPS/PPS，拿到新 csd 后发 `type 5`；`pc/cast_gui.py` 新增 `.beamling.mode` 控制文件与「画质 · 投屏中可切换」控件，运行态 `set_mode()` 只写控制文件，不结束会话；另补 `parse_bitrate()` 修正 `4M`/`14M` 导致 `__STAT__` 中 `bitrate=0` 的问题。
+- **扫码投屏识别与界面重做**：`ScanActivity` 把 Y 平面复制到自有缓冲后立刻归还相机缓冲（消除与相机复用的竞态）、120 ms 节流、工作线程解码；新增取景框/扫描线/成功与警告态/图库入口/角度·距离·模糊提示/相机权限降级。`QrDecoder` + `ScanUtil` 支持旋转、缩放裁剪与多次尝试，拒绝普通网页与 WiFi QR；JVM 合成帧测试覆盖 base/small/roll/pitch/yaw/blur/noise/dark/offset/combo/hard，**35/35 PASS（181 ms）**。
+- **遥控器整卡可拖动**：`RemoteActivity` 改为「卡片内除按钮外任意文字/空白处按住即可拖动」（6 dp 阈值），可点击子视图优先消费触摸，其余事件冒泡到卡片；配合右侧贴边可上下拖动的「遥控」悬浮圆钮，右手单手操作更顺。
+- **接收端加固**：`ReceiverActivity.buildWaitingUi()` 在窄屏把等待页放进 `ScrollView` 避免溢出；HTTP 8767 由单线程顺序处理改为 `Executors.newFixedThreadPool(6)`，APK 下载/升级上传不再阻塞 `/key`、`/show`、`/focus`。
+- **全量 UI 审查与对抗性复核**：系统化盘点手机端（准备/投屏/遥控卡片/扫码）与 PC 控制台（设置/投屏中）各状态按钮、布局、视觉与交互后，对结论反向验证，修正两处真实缺陷：① 画质切换后 `curQuality` 需等主循环消费，ticker 的反向同步会在窗口期把 `quality` 拉回旧值造成按钮「回弹」→ 新增 `requestedQuality()` / `qualityPending()`，pending 期间高亮目标档位且不做反向同步；② 已有 pending 时点回当前档位原先直接 return、不会撤销请求 → `requestQuality()` 在 `q == curQuality` 时清空 pending。**按键灵敏度审查结论为无需改动**：干净采样（仅音量/方向键，直连）p50 305 ms / p90 335 ms / 最快 34 ms，~335 ms 来自 `injectInputEvent(..., WAIT_FOR_FINISH)` 同步注入的固有开销，改异步会被厂商 `InputDispatcher` 丢弃（v0.11.2 已验证）；同时识别出两个测量陷阱：Python `urllib` 不认 CIDR 形式的 `NO_PROXY` 而走系统代理返回 502，以及用 BACK/HOME/MENU 做压测会把接收端 Activity 切走、8767 随之关闭（此时需 8768 `LAUNCH` 恢复）。
+- **构建修复**：Windows `cmd.exe` 命令行上限约 8191 字符，类文件增多后 `d8.bat` 报「命令行太长」。两仓 `android/build.sh` 改为先把 `build/classes` 打成 `build/obj/classes.jar`，再以单个 jar 作为 d8 program input。
+- 版本：v0.11.5 / versionCode 33；协议帧不变（type 5 重配置复用既有语义）。
+- 验证：投影仪覆盖 `/system/priv-app/Beamling/Beamling.apk` 并重启后 `/version` = 33/0.11.5，`/Beamling.apk` 与 `/MiniCast.apk` 别名 SHA 一致、`Cache-Control: no-store`、未知路径 404、`beamling_keyd=running`、`ReceiverActivity` 前台；`/focus`、`/show?pin=` 正确 PIN 200 / 错 PIN `bad_pin`、8768 `LAUNCH` 远程启动恢复前台；PC 画质热切 E2E（hd → latency → ultra）两次 `reconfig 已发送`，接收端日志 `video cfg changed, reopen decoder` 两次；`tests/test_pc.py` 5/5 PASS、GUI `--smoke` rc=0、`py_compile` 通过、私有与公开仓 Android 构建均成功、扫码 35/35、公开仓隐私扫描无命中。Release APK 沿用 `beamling-cast-release/beamling.keystore`（证书指纹与 v0.11.4 一致，可覆盖安装）。
+
 ## v0.11.4 — 虚拟遥控 F+/F− 调焦手感复刻实体 + 右侧可拖动悬浮「遥控」圆钮 + PC 控制台补齐对焦/投屏界面（2026-12-19）
 
 - **F+ / F− 调焦参照图与灵敏度修复**：拆厂商 `PhoneWindowManager`（`services.jar`）确认 141/142 处理逻辑——`repeatCount<5` 时写 `sys.lzn.motor.action=1/2` 并广播 `action.eostek.adjtfocus(action=1/2)`，抬起广播 action=3；`EostekSystemService` 线程 100ms 轮询才显示 `AdjustFocusView` 参照图。之前虚拟遥控只注入 16ms 的 DOWN+UP，Eostek 线程常常错过按下态（参照图不出现），也只写 1 次电机动作（偏不灵敏）。`KeyDaemon` 对 141/142 改为注入物理按键序列：DOWN(repeat 0) → 4×重复 DOWN(repeat 1..4，45ms 间隔) → UP（约 200ms，电机动作写 5 次）；`RemoteActivity` 的 F+/F− 按住时每 ~200ms 循环发送该序列（串行等回包），单次点按也稳定显示 FOCUS 参照图 ~1.5s。

@@ -116,8 +116,12 @@ echo "[2/6] javac"
   -d build/classes @build/sources.txt
 
 echo "[3/6] d8"
-CLASSES="$(find build/classes -name '*.class' | tr '\n' ' ')"
-"$D8" --lib "$(winpath "$AJ")" --min-api 26 --output build/dex $CLASSES "${D8_EXTRA[@]}"
+# Windows cmd.exe 命令行上限约 8191 字符；类文件多时逐项传给 d8.bat 会报「命令行太长」。
+# 先把编译产物打成 jar 作为单个 program input 传入（d8 支持 jar 输入），libs/*.jar 仍作为附加输入。
+mkdir -p build/obj
+"$JAVA_HOME/bin/jar$EXE" cf "$(winpath "$ROOT/build/obj/classes.jar")" -C "$(winpath "$ROOT/build/classes")" .
+"$D8" --lib "$(winpath "$AJ")" --min-api 26 --output build/dex \
+  "$(winpath "$ROOT/build/obj/classes.jar")" "${D8_EXTRA[@]}"
 
 echo "[4/6] package"
 "$PY" - <<'PYEOF'

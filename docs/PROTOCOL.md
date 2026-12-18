@@ -128,6 +128,7 @@ bytes data[len]
 - PC 编码参数：ffmpeg `gdigrab` 抓主屏（`--screen auto`：DPI 感知 + `GetSystemMetrics`；或显式 `WxH`）→ `scale`（流畅 `fast_bilinear`，标准/超清 `bicubic`）→ `libx264 -preset ultrafast -tune zerolatency`（无可用 x264 时回退 `h264_nvenc -preset p1 -tune ull`）→ `h264_metadata=aud=insert`、`-flush_packets 1`；30 fps、GOP 15、无 B 帧；音频 `soundcard` WASAPI loopback 20 ms 块 → AAC 192 k。
 - PC 有界发送队列（`maxsize=90`）：队列 ≥ 24 时非关键帧丢弃并计入 `dropped`；关键帧到来且积压时清空积压队列，从该 IDR 重新开始。音频与心跳直写（不经过视频队列）。
 - 旋转（Android 发送端）：`DisplayManager.DisplayListener` 置标记 → 新建编码器/输入 Surface → 复用同一个 `VirtualDisplay` 执行 `setSurface(newSurface)` + `resize(w, h, dpi)`（Android 14+ 每个 MediaProjection 令牌只允许创建一次 VirtualDisplay）→ 释放旧编码器 → 新编码器格式变化时发 type 5。尺寸按当前方向取长边 ≤ 档位上限并取偶数。
+- 投屏中画质热切换（v0.11.5）：档位不是只能在开局选定。UI 调 `CastService.requestQuality(q)` 置 `pendingQuality`，主循环与旋转共用同一条重建路径（`if (rotatePending || pendingQuality >= 0)`）：更新 `MAX_W`/码率与 `curQuality` → 复用 `VirtualDisplay` → 重建 `MediaCodec` → 新 SPS/PPS 到位后发 type 5 `reconfig`（尺寸 + csd-0/csd-1）。PC 端等价做法是 `cast.py --control-file <file>` 每 0.3 s 读档位名（`.beamling.mode` 由 `cast_gui.py` 写入），热重启 ffmpeg 并在新 SPS/PPS 到齐后发同一个 type 5。**不新建 TCP 会话、不重发 header、不重新申请 MediaProjection 授权**；接收端收到 type 5 后按新尺寸/csd 重建解码器（见 §接收端解码流程）。
 
 ## 6. 接收端超时与状态
 

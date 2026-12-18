@@ -111,6 +111,12 @@ public class SenderActivity extends Activity {
     // ---- 投屏态 ----
     private LinearLayout castGroup;
     private TextView castState, castMode, castDevice, castTimer, castLink, muteBtn, minimizeBtn, stopBtn;
+    private FrameLayout stopWrap;
+    private final TextView[] castQ = new TextView[3];
+    private LinearLayout castQRow;
+    private View stopFill;
+    private ValueAnimator stopAnim;
+    private int probeSeq = 0;
     private TextView statBitrate, statAudio, statLatency;
     private final TextView[] statLabels = new TextView[4];
     private final TextView[] statVals = new TextView[4];
@@ -169,6 +175,10 @@ public class SenderActivity extends Activity {
         bannerText = Ui.text(this, "", 13, Ui.TEXT, Ui.W_REG);
         banner.addView(bannerText);
         banner.setVisibility(View.GONE);
+        banner.setClickable(true);
+        banner.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { hideBanner(); }
+        });
         content.addView(banner, Ui.mt(this, 16));
 
         buildSetup(content);
@@ -182,6 +192,7 @@ public class SenderActivity extends Activity {
         setContentView(root);
 
         refreshQualityUi();
+        if (preferredIp != null && !preferredIp.isEmpty()) probeReceiverVersion(preferredIp);
         castPulse = ObjectAnimator.ofFloat(castDot, "alpha", 1f, 0.25f);
         castPulse.setDuration(850);
         castPulse.setRepeatMode(ValueAnimator.REVERSE);
@@ -246,6 +257,31 @@ public class SenderActivity extends Activity {
         });
     }
 
+    /** 后台探测投影仪端 App 版本并展示（不阻塞 UI；仅更新当前目标的显示） */
+    private void probeReceiverVersion(final String ip) {
+        if (ip == null || ip.isEmpty()) return;
+        final int seq = ++probeSeq;
+        new Thread(new Runnable() {
+            @Override public void run() {
+                String name = null;
+                try {
+                    JSONObject o = new JSONObject(httpGetString("http://" + ip + ":8767/version"));
+                    name = o.optString("versionName", "");
+                } catch (Exception ignore) { }
+                if (name == null || name.isEmpty()) return;
+                final String v = name;
+                if (seq != probeSeq) return;
+                runOnUiThread(new Runnable() {
+                    @Override public void run() {
+                        if (probeSeq == seq && ip.equals(getTargetIp()) && recvVerText != null) {
+                            recvVerText.setText("v" + v);
+                        }
+                    }
+                });
+            }
+        }, "recv-version").start();
+    }
+
     private String versionName() {
         try { return getPackageManager().getPackageInfo(getPackageName(), 0).versionName; }
         catch (Exception e) { return "?"; }
@@ -265,8 +301,8 @@ public class SenderActivity extends Activity {
         brand.addView(bn, bnlp);
         brand.addView(new View(this), Ui.lpWeight(0, 1f));
 
-        updateBtn = Ui.text(this, "检查更新", 12, 0xFF9DBBFF, Ui.W_MED);
-        updateBtn.setPadding(Ui.dp(this, 11), Ui.dp(this, 6), Ui.dp(this, 11), Ui.dp(this, 6));
+        updateBtn = Ui.text(this, "检查更新", 12.5f, 0xFF9DBBFF, Ui.W_MED);
+        updateBtn.setPadding(Ui.dp(this, 13), Ui.dp(this, 8), Ui.dp(this, 13), Ui.dp(this, 8));
         updateBtn.setBackground(Ui.ripple(this, Ui.round(this, Ui.ACCENT_TINT, 100), 100, 0x33FFFFFF));
         updateBtn.setClickable(true);
         updateBtn.setOnClickListener(new View.OnClickListener() {
@@ -339,7 +375,7 @@ public class SenderActivity extends Activity {
         manualToggle.setClickable(true);
         manualToggle.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
-                manualRow.setVisibility(View.VISIBLE);
+                showManualRow(true);
                 ipEdit.requestFocus();
             }
         });
@@ -363,6 +399,7 @@ public class SenderActivity extends Activity {
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) { }
             @Override public void afterTextChanged(Editable s) {
                 prefs.edit().putString("last_ip", s.toString().trim()).apply();
+                if (!requesting && !CastService.active) startBtn.setText("开始投屏");
             }
         });
         manualRow.addView(ipEdit, Ui.mt(this, 8));
@@ -385,6 +422,7 @@ public class SenderActivity extends Activity {
                 prefs.edit().putString("last_pin", pin).apply();
                 if (pinView.isError()) pinView.setError(false);
                 if (banner.getVisibility() == View.VISIBLE) hideBanner();
+                if (!requesting && !CastService.active) startBtn.setText("开始投屏");
             }
             @Override public void onPinComplete(String pin) {
                 prefs.edit().putString("last_pin", pin).apply();
@@ -491,7 +529,7 @@ public class SenderActivity extends Activity {
         });
         pwrCard.addView(launchBtn, Ui.mt(this, 8));
 
-        TextView pwrTip = Ui.text(this, "轻休眠保持联网，开播自动亮屏 · 自动对焦约 15 秒 · 未启动 Beamling 时可远程启动", 11.5f, Ui.MUTED, Ui.W_REG);
+        TextView pwrTip = Ui.text(this, "轻休眠保持联网，开播自动亮屏 · 自动对焦约 10–20 秒 · 未启动 Beamling 时可远程启动", 11.5f, Ui.MUTED, Ui.W_REG);
         pwrCard.addView(pwrTip, Ui.mt(this, 8));
         setupGroup.addView(pwrCard, Ui.mt(this, 12));
 
@@ -619,9 +657,40 @@ public class SenderActivity extends Activity {
         });
         castGroup.addView(hero);
 
+        // ---- 投屏中画质热切换（不中断会话、不重新申请录屏授权）----
+        castQRow = Ui.row(this);
+        castQRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView qLabel = Ui.text(this, "画质", 12, Ui.SUB, Ui.W_MED);
+        castQRow.addView(qLabel);
+        castQRow.addView(new View(this), Ui.lpWeight(0, 1f));
+        LinearLayout qSeg = Ui.row(this);
+        qSeg.setBackground(Ui.round(this, Ui.CARD2, 100));
+        int qpad = Ui.dp(this, 3);
+        qSeg.setPadding(qpad, qpad, qpad, qpad);
+        for (int i = 0; i < 3; i++) {
+            final int idx = i;
+            TextView t = Ui.text(this, Q_NAMES[i], 12.5f, Ui.SUB, Ui.W_MED);
+            t.setGravity(Gravity.CENTER);
+            int px = Ui.dp(this, 14), py = Ui.dp(this, 8);
+            t.setPadding(px, py, px, py);
+            t.setClickable(true);
+            t.setFocusable(true);
+            t.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) { switchCastQuality(idx); }
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0,
+                    LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+            qSeg.addView(t, lp);
+            castQ[i] = t;
+        }
+        castQRow.addView(qSeg);
+        castGroup.addView(castQRow, Ui.mt(this, 12));
+        refreshCastQualityUi();
+
         LinearLayout ctrlRow = Ui.row(this);
         muteBtn = Ui.secondaryButton(this, "静音", Ui.TEXT);
-        muteBtn.setVisibility(View.GONE);
+        // 连接中先占位（INVISIBLE），避免连上后静音按钮出现导致「最小化」宽度跳动
+        muteBtn.setVisibility(View.INVISIBLE);
         muteBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 CastService.muted = !CastService.muted;
@@ -639,24 +708,67 @@ public class SenderActivity extends Activity {
         ctrlRow.addView(minimizeBtn, nlp);
         castGroup.addView(ctrlRow, Ui.mt(this, 14));
 
-        stopBtn = Ui.dangerButton(this, "长按停止投屏");
-        final Runnable stopRunner = new Runnable() {
-            @Override public void run() { stopCast(); }
-        };
-        stopBtn.setOnTouchListener(new View.OnTouchListener() {
+        // 长按停止：按钮内白色进度随按住时间填充（约 0.65 秒），松手即复位
+        stopWrap = new FrameLayout(this);
+        stopWrap.setBackground(Ui.ripple(this,
+                Ui.gradientV(this, 0xFFF87171, 0xFFDC3D43, 16, 1, 0x22FFFFFF), 16, 0x55FFFFFF));
+        stopWrap.setClipToOutline(true);
+        stopWrap.setOutlineProvider(android.view.ViewOutlineProvider.BACKGROUND);
+        stopWrap.setClickable(true);
+        stopFill = new View(this);
+        stopFill.setBackground(Ui.round(this, 0x40FFFFFF, 16));
+        FrameLayout.LayoutParams fillLp = new FrameLayout.LayoutParams(0, FrameLayout.LayoutParams.MATCH_PARENT);
+        stopWrap.addView(stopFill, fillLp);
+        stopBtn = Ui.text(this, "长按停止投屏", 16, Color.WHITE, Ui.W_MED);
+        stopBtn.setGravity(Gravity.CENTER);
+        stopWrap.addView(stopBtn, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        final boolean[] holding = new boolean[1];
+        stopWrap.setOnTouchListener(new View.OnTouchListener() {
             @Override public boolean onTouch(View v, android.view.MotionEvent e) {
                 int a = e.getActionMasked();
                 if (a == android.view.MotionEvent.ACTION_DOWN) {
+                    if (holding[0]) return true;
+                    holding[0] = true;
                     v.setPressed(true);
                     stopBtn.setText("继续长按停止投屏…");
-                    handler.postDelayed(stopRunner, 650);
+                    int full = v.getWidth();
+                    if (full <= 0) full = Ui.dp(SenderActivity.this, 320);
+                    if (stopFill.getLayoutParams().width != 0) {
+                        stopFill.getLayoutParams().width = 0;
+                        stopFill.requestLayout();
+                    }
+                    if (stopAnim != null) stopAnim.cancel();
+                    stopAnim = ValueAnimator.ofInt(0, full);
+                    stopAnim.setDuration(650);
+                    stopAnim.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
+                        @Override public void onAnimationUpdate(ValueAnimator an) {
+                            int w = (Integer) an.getAnimatedValue();
+                            android.view.ViewGroup.LayoutParams lp = stopFill.getLayoutParams();
+                            lp.width = w;
+                            stopFill.setLayoutParams(lp);
+                        }
+                    });
+                    stopAnim.start();
+                    handler.postDelayed(new Runnable() {
+                        @Override public void run() {
+                            if (!holding[0]) return;
+                            holding[0] = false;
+                            stopCast();
+                        }
+                    }, 650);
                     return true;
                 }
                 if (a == android.view.MotionEvent.ACTION_UP || a == android.view.MotionEvent.ACTION_CANCEL) {
+                    boolean wasHolding = holding[0];
+                    holding[0] = false;
                     v.setPressed(false);
-                    handler.removeCallbacks(stopRunner);
+                    if (stopAnim != null) stopAnim.cancel();
+                    android.view.ViewGroup.LayoutParams lp = stopFill.getLayoutParams();
+                    lp.width = 0;
+                    stopFill.setLayoutParams(lp);
                     if (stopBtn != null) stopBtn.setText("长按停止投屏");
-                    if (a == android.view.MotionEvent.ACTION_UP) {
+                    if (a == android.view.MotionEvent.ACTION_UP && wasHolding) {
                         showBanner("按住约 0.6 秒停止投屏（防误触）", false);
                     }
                     return true;
@@ -664,7 +776,10 @@ public class SenderActivity extends Activity {
                 return false;
             }
         });
-        castGroup.addView(stopBtn, Ui.mt(this, 10));
+        LinearLayout.LayoutParams swlp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 52));
+        swlp.topMargin = Ui.dp(this, 10);
+        castGroup.addView(stopWrap, swlp);
 
         TextView hint = Ui.text(this, "点仪表盘看链路详情 · 切后台/锁屏继续投屏 · 通知栏可静音/停止", 11.5f, Ui.MUTED, Ui.W_REG);
         hint.setGravity(Gravity.CENTER);
@@ -695,7 +810,14 @@ public class SenderActivity extends Activity {
         setupGroup.setVisibility(View.GONE);
         castGroup.setVisibility(View.VISIBLE);
         stopBtn.setText("长按停止投屏");
+        if (stopAnim != null) stopAnim.cancel();
+        if (stopFill != null) {
+            android.view.ViewGroup.LayoutParams lp = stopFill.getLayoutParams();
+            lp.width = 0;
+            stopFill.setLayoutParams(lp);
+        }
         castPulse.start();
+        refreshCastQualityUi();
         refreshCastUi();
         // 立即启动状态 ticker（不能只依赖 onResume：某些机型录屏授权弹窗不触发 pause/resume，
         // 或 onResume 先于 onActivityResult，否则投屏仪表盘不刷新、静音按钮不出现、中断无提示）
@@ -717,7 +839,7 @@ public class SenderActivity extends Activity {
         handler.removeCallbacks(ticker);
         searchBtn.setText(devices.isEmpty() ? "搜索" : "重新搜索");
         if (devices.isEmpty() && manualRow.getVisibility() != View.VISIBLE) {
-            manualRow.setVisibility(View.VISIBLE);
+            showManualRow(true);
         }
         scroll.post(new Runnable() {
             @Override public void run() { scroll.scrollTo(0, 0); }
@@ -751,6 +873,34 @@ public class SenderActivity extends Activity {
         }
     };
 
+    /** 投屏中切换画质：交给 CastService 主循环重建编码器并下发 type5 重配置，会话与录屏授权都不中断 */
+    private void switchCastQuality(int idx) {
+        if (idx < 0 || idx > 2) return;
+        if (!CastService.active || !CastService.connected) {
+            showBanner("投屏通道建立后才能切换画质", false);
+            return;
+        }
+        if (idx == CastService.requestedQuality()) return;
+        quality = idx;
+        prefs.edit().putInt("quality", idx).apply();
+        refreshQualityUi();
+        refreshCastQualityUi();
+        CastService.requestQuality(idx);
+        showBanner("已切换为「" + Q_NAMES[idx] + "」：" + Q_DESC[idx], false);
+    }
+
+    private void refreshCastQualityUi() {
+        // 主循环消费 pendingQuality 前也高亮目标档位，避免点按后按钮「回弹」到旧档位
+        int cur = CastService.active ? CastService.requestedQuality() : quality;
+        for (int i = 0; i < 3; i++) {
+            if (castQ[i] == null) continue;
+            boolean sel = i == cur;
+            castQ[i].setTextColor(sel ? 0xFFFFFFFF : Ui.SUB);
+            castQ[i].setBackground(Ui.ripple(this,
+                    Ui.round(this, sel ? Ui.ACCENT : Color.TRANSPARENT, 100), 100, 0x33FFFFFF));
+        }
+    }
+
     private void refreshCastUi() {
         if (!castingUi) return;
         boolean connected = CastService.active && CastService.connected;
@@ -759,6 +909,7 @@ public class SenderActivity extends Activity {
             castState.setTextColor(0xFF9DBBFF);
             castDot.setBackground(Ui.round(this, Ui.ACCENT, 100));
             castMode.setText(Q_NAMES[quality]);
+            refreshCastQualityUi();
             castDevice.setText(targetLabel());
             castTimer.setText("00:00");
             statLabels[0].setText("画面");
@@ -766,7 +917,7 @@ public class SenderActivity extends Activity {
             statVals[1].setText("—");
             statVals[2].setText("—");
             statVals[3].setText("—");
-            muteBtn.setVisibility(View.GONE);
+            muteBtn.setVisibility(View.INVISIBLE);
             linkDot.setBackground(Ui.round(this, Ui.ACCENT, 100));
             castLink.setText("正在建立投屏通道…");
             return;
@@ -774,7 +925,14 @@ public class SenderActivity extends Activity {
         castState.setText("投屏中");
         castState.setTextColor(Ui.OK);
         castDot.setBackground(Ui.round(this, Ui.OK, 100));
-        castMode.setText(Q_NAMES[quality] + " · " + (CastService.curHevc ? "H.265" : "H.264"));
+        castMode.setText(Q_NAMES[CastService.curQuality] + " · " + (CastService.curHevc ? "H.265" : "H.264"));
+        // 仅在画质请求已被主循环消费后反向同步本地档位；pending 期间保留用户刚选的目标
+        if (!CastService.qualityPending() && quality != CastService.curQuality) {
+            quality = CastService.curQuality;
+            prefs.edit().putInt("quality", quality).apply();
+            refreshQualityUi();
+        }
+        refreshCastQualityUi();
         castDevice.setText(targetLabel());
         long sec = Math.max(0, (System.currentTimeMillis() - CastService.startedAt) / 1000);
         castTimer.setText(String.format(Locale.US, "%02d:%02d", sec / 60, sec % 60));
@@ -918,16 +1076,23 @@ public class SenderActivity extends Activity {
                             searchBtn.setAlpha(1f);
                             if (devices.isEmpty()) {
                                 deviceStatus.setText("未发现投影仪 · 确认等待界面已打开，或手动输入 IP 地址");
-                                manualRow.setVisibility(View.VISIBLE);
+                                showManualRow(true);
                                 rebuildDeviceList();
                             } else {
                                 deviceStatus.setText("已发现 " + devices.size() + " 台 · 点选可切换");
+                                probeReceiverVersion(getTargetIp());
                             }
                         }
                     });
                 }
             }
         }, "discovery").start();
+    }
+
+    private void showManualRow(boolean show) {
+        if (manualRow == null) return;
+        manualRow.setVisibility(show ? View.VISIBLE : View.GONE);
+        if (manualToggle != null) manualToggle.setVisibility(show ? View.GONE : View.VISIBLE);
     }
 
     private void onDeviceFound(Device d, String preferredIpSnapshot) {
@@ -941,8 +1106,8 @@ public class SenderActivity extends Activity {
             rebuildDeviceList();
         }
         deviceStatus.setText("已发现 " + devices.size() + " 台 · 点选可切换");
-        manualToggle.setText("没有找到？手动输入 IP 地址");
-        if (devices.size() > 0) manualRow.setVisibility(View.GONE);
+        if (manualToggle != null) manualToggle.setText("没有找到？手动输入 IP 地址");
+        if (devices.size() > 0) showManualRow(false);
     }
 
     private void selectDevice(Device d, boolean silent) {
@@ -951,6 +1116,7 @@ public class SenderActivity extends Activity {
         prefs.edit().putString("last_ip", d.ip).putString("last_name", d.name).apply();
         rebuildDeviceList();
         if (!silent) hideBanner();
+        probeReceiverVersion(d.ip);
     }
 
     private void rebuildDeviceList() {
@@ -999,7 +1165,7 @@ public class SenderActivity extends Activity {
         final String pin = pinView.getPin();
         if (ip.isEmpty()) {
             showBanner("请先选择投影仪；没搜到时点「手动输入 IP 地址」填写投影仪 IP", true);
-            manualRow.setVisibility(View.VISIBLE);
+            showManualRow(true);
             scroll.post(new Runnable() {
                 @Override public void run() { scroll.smoothScrollTo(0, 0); }
             });
@@ -1153,7 +1319,8 @@ public class SenderActivity extends Activity {
         StringBuilder sb = new StringBuilder();
         long sec = CastService.startedAt > 0 ? Math.max(0, (System.currentTimeMillis() - CastService.startedAt) / 1000) : 0;
         sb.append("设备：").append(targetLabel()).append("\n");
-        sb.append("画质档位：").append(Q_NAMES[quality]).append(" · ").append(CastService.curHevc ? "H.265" : "H.264").append("\n");
+        sb.append("画质档位：").append(Q_NAMES[CastService.active ? CastService.curQuality : quality])
+                .append(" · ").append(CastService.curHevc ? "H.265" : "H.264").append("\n");
         sb.append("画面：").append(CastService.curW).append("×").append(CastService.curH).append("\n");
         sb.append(String.format(Locale.US, "实时码率：%.1f Mbps\n", CastService.curBitrate / 1000000.0));
         sb.append("声音：").append(!CastService.curAudio ? "无声" : (CastService.muted ? "已静音" : "带声音")).append("\n");
@@ -1390,6 +1557,7 @@ public class SenderActivity extends Activity {
             devices.put(p.ip, d);
         }
         rebuildDeviceList();
+        probeReceiverVersion(p.ip);
         ipEdit.clearFocus();
         scroll.post(new Runnable() {
             @Override public void run() { scroll.smoothScrollTo(0, 0); }
@@ -1467,7 +1635,7 @@ public class SenderActivity extends Activity {
                     String body = httpGetString("http://" + ip + ":8767/focus");
                     boolean ok = body != null && body.replace(" ", "").contains("\"ok\":true");
                     if (ok) {
-                        runOnUiOnUiThread("已发送自动对焦指令，投影仪正在对焦（约 15 秒）", false);
+                        runOnUiOnUiThread("已发送自动对焦指令，投影仪正在对焦（约 10–20 秒）", false);
                     } else {
                         String err = "";
                         try { err = new JSONObject(body).optString("error", ""); } catch (Exception ignore) { }

@@ -66,6 +66,10 @@ public class CastService extends Service {
     static volatile String peer = "";
     static volatile String lastError = null;
     static volatile int curW = 0, curH = 0, curBitrate = 0;
+    /** 当前实际生效的画质档位（0=流畅 1=标准 2=超清）；投屏中切换后立即更新 */
+    static volatile int curQuality = 1;
+    /** UI 请求的档位，-1 表示无待处理请求；由投屏主循环消费（跨线程静态，服务单例） */
+    private static volatile int pendingQuality = -1;
     static volatile boolean curAudio = false, curHevc = false;
     static volatile boolean muted = false;
     /** 端到端估算延迟 ms（来自反馈；无视频流/旧接收端时 -1） */
@@ -97,6 +101,34 @@ public class CastService extends Service {
     private volatile int lastRttMs = -1;
     private volatile long lastVideoSentPtsUs = 0L;
     private int slowStreak = 0, fastStreak = 0;
+
+    /** 投屏态切换画质：不中断会话 / 不重新申请录屏授权，主循环里重建编码器并下发 type5 重配置 */
+    public static void requestQuality(int q) {
+        if (!active || q < 0 || q > 2) return;
+        // 点回「当前档位」时若已有待处理请求，应撤销它，否则会切到用户已经放弃的档位
+        if (q == curQuality) {
+            pendingQuality = -1;
+            return;
+        }
+        pendingQuality = q;
+    }
+
+    /** UI 应显示的档位：有待处理请求时优先显示目标档位，避免主循环消费前的按钮回弹 */
+    public static int requestedQuality() {
+        int p = pendingQuality;
+        return p >= 0 ? p : curQuality;
+    }
+
+    public static boolean qualityPending() {
+        return pendingQuality >= 0;
+    }
+
+    /** 画质档位参数：{最大宽, 码率}（与 runCast 起始档位保持一致） */
+    private static int[] qualityParams(int q, boolean hevc) {
+        if (q == 0) return new int[]{720, hevc ? 3000000 : 4000000};
+        if (q == 2) return new int[]{1080, hevc ? 10000000 : 14000000};
+        return new int[]{1080, hevc ? 6000000 : 9000000};
+    }
 
     private boolean alive(int gen) {
         return running && !stopping && runGen == gen;
@@ -146,6 +178,8 @@ public class CastService extends Service {
         stopping = false;
         running = true;
         rotatePending = false;
+        pendingQuality = -1;
+        curQuality = quality;
         lastError = null;
         muted = false;
         connected = false;
@@ -282,19 +316,12 @@ public class CastService extends Service {
                 }
             }, null);
 
-            // ---- 画质档位：0=流畅 1=标准 2=超清 ----
-            int maxW, avcBitrate, hevcBitrate;
-            if (quality == 0) {
-                maxW = 720; avcBitrate = 4000000; hevcBitrate = 3000000;
-            } else if (quality == 2) {
-                maxW = 1080; avcBitrate = 14000000; hevcBitrate = 10000000;
-            } else {
-                maxW = 1080; avcBitrate = 9000000; hevcBitrate = 6000000;
-            }
-            final int MAX_W = maxW;
+            // ---- 画质档位：0=流畅 1=标准 2=超清（投屏中可通过 requestQuality 热切换）----
             final boolean useHevc = hasEncoder("video/hevc");
             final String vMime = useHevc ? "video/hevc" : "video/avc";
-            final int V_BITRATE = useHevc ? hevcBitrate : avcBitrate;
+            int[] qp = qualityParams(quality, useHevc);
+            int MAX_W = qp[0];
+            final int V_BITRATE = qp[1];
             baseBitrate = V_BITRATE;
             targetBitrate = V_BITRATE;
             bitrateParamOk = true;
@@ -373,12 +400,32 @@ public class CastService extends Service {
                 }
 
                 while (alive(gen)) {
-                    if (rotatePending) {
+                    if (rotatePending || pendingQuality >= 0) {
                         rotatePending = false;
+                        boolean qualityChanged = false;
+                        int reqQ = pendingQuality;
+                        pendingQuality = -1;
+                        if (reqQ >= 0 && reqQ != curQuality) {
+                            int[] nqp = qualityParams(reqQ, useHevc);
+                            MAX_W = nqp[0];
+                            baseBitrate = nqp[1];
+                            targetBitrate = nqp[1];
+                            curBitrate = nqp[1];
+                            bitrateParamOk = true;
+                            slowStreak = 0;
+                            fastStreak = 0;
+                            curQuality = reqQ;
+                            qualityChanged = true;
+                            Log.i(TAG, "quality -> " + reqQ + " maxW=" + MAX_W + " bitrate=" + targetBitrate);
+                        }
                         int[] nsz = videoSize(MAX_W);
                         int nw = nsz[0], nh = nsz[1];
-                        if (nw != w || nh != h) {
-                            Log.i(TAG, "rotation: video pipeline " + w + "x" + h + " -> " + nw + "x" + nh);
+                        // 分辨率变化（旋转/切到流畅）或画质切换都要重建编码器：
+                        // 前者必须换 VirtualDisplay 尺寸，后者必须让新码率生效；两者都靠 type5 重配置通知接收端
+                        boolean needRebuild = (nw != w || nh != h) || qualityChanged;
+                        if (needRebuild) {
+                            Log.i(TAG, "rebuild video pipeline " + w + "x" + h + " -> " + nw + "x" + nh
+                                    + " q=" + qualityChanged + " br=" + targetBitrate);
                             MediaCodec nenc = null;
                             Surface nSurface = null;
                             try {
@@ -389,7 +436,7 @@ public class CastService extends Service {
                                 vd.setSurface(nSurface);
                                 vd.resize(nw, nh, densityDpi);
                             } catch (Exception e) {
-                                Log.w(TAG, "rotation rebuild failed", e);
+                                Log.w(TAG, "pipeline rebuild failed", e);
                                 if (nenc != null) { try { nenc.stop(); } catch (Exception ignore) { } try { nenc.release(); } catch (Exception ignore) { } }
                                 if (nSurface != null) { try { nSurface.release(); } catch (Exception ignore) { } }
                                 throw e;
@@ -886,6 +933,7 @@ public class CastService extends Service {
             active = false;
             connected = false;
             curW = 0; curH = 0; curBitrate = 0;
+            pendingQuality = -1;
             curAudio = false; curHevc = false;
             curLatencyMs = -1; curRxQueue = 0; curFeedback = false;
         }

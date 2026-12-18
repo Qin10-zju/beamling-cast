@@ -426,6 +426,7 @@ def main():
     ap.add_argument("--no-feedback", action="store_true", help="关闭反馈协商（调试/兼容用）")
     ap.add_argument("--seconds", type=int, default=0, help="运行 N 秒后自动退出(测试用, 0=一直跑)")
     ap.add_argument("--stop-file", default="", help="存在该文件时优雅停止（GUI 控制台用）")
+    ap.add_argument("--control-file", default="", help="内容为画质档位名的文件；投屏中改写可热切换画质（GUI 控制台用）")
     ap.add_argument("--stats-json", action="store_true", help="输出 __STAT__ {json} 给图形控制台")
     ap.add_argument("--ffmpeg", default=DEFAULT_FFMPEG, help="ffmpeg 可执行文件路径（默认自动查找）")
     args = ap.parse_args()
@@ -482,6 +483,8 @@ def main():
 
     cmd, out_w, out_h = build_video_cmd(args.ffmpeg, enc, width, args.fps, br, sw, sh,
                                         scale=preset["scale"], gop=preset["gop"])
+    # 投屏中画质热切换：GUI 改写 --control-file，主循环检测后重启 ffmpeg 并下发 type5 重配置
+    qswitch = {"checked": 0.0, "pending": False}
     log(f"模式={preset['label']} 编码器={enc} 输出={out_w}x{out_h}@{args.fps} 码率={br} "
         f"GOP={preset['gop']} 抓屏={sw}x{sh}")
 
@@ -496,10 +499,21 @@ def main():
             audio_ok = False
     log("音频:", "开(loopback 内录)" if audio_ok else "关(无声)")
 
+    def parse_bitrate(v):
+        try:
+            t = str(v).strip().lower()
+            if t.endswith("m"):
+                return int(float(t[:-1]) * 1e6)
+            if t.endswith("k"):
+                return int(float(t[:-1]) * 1e3)
+            return int(float(t))
+        except Exception:
+            return 0
+
     def base_stat(**kw):
         d = dict(mode=args.mode, modeLabel=preset["label"], encoder=enc,
                  width=out_w, height=out_h, fps=args.fps,
-                 bitrate=int(br) if br.isdigit() else 0, audio=audio_ok,
+                 bitrate=parse_bitrate(br), audio=audio_ok,
                  screen=f"{sw}x{sh}")
         d.update(kw)
         return d
@@ -588,6 +602,12 @@ def main():
             pass
         try:
             sock.close()
+        except Exception:
+            pass
+
+    if args.control_file:
+        try:
+            os.remove(args.control_file)
         except Exception:
             pass
 
@@ -705,6 +725,41 @@ def main():
                 user_stop[0] = True
                 log("到达 --seconds，自动结束")
                 break
+            # ---- 投屏中画质热切换：读控制文件，重建 ffmpeg 并通知接收端重配置 ----
+            now = time.time()
+            if args.control_file and header_sent and now - qswitch["checked"] >= 0.3:
+                qswitch["checked"] = now
+                try:
+                    with open(args.control_file, "r", encoding="utf-8") as cf:
+                        req = cf.read().strip()
+                except Exception:
+                    req = ""
+                if req in MODES and req != args.mode:
+                    preset = MODES[req]
+                    args.mode = req
+                    width = preset["width"]
+                    br = preset["bitrate"]
+                    cmd, out_w, out_h = build_video_cmd(args.ffmpeg, enc, width, args.fps,
+                                                         br, sw, sh, scale=preset["scale"],
+                                                         gop=preset["gop"])
+                    try:
+                        proc.kill()
+                    except Exception:
+                        pass
+                    try:
+                        while True:
+                            chunk_q.get_nowait()
+                    except Exception:
+                        pass
+                    buf = b""
+                    cur_au = bytearray()
+                    cur_key = False
+                    completed = []
+                    sps = pps = None
+                    qswitch["pending"] = True
+                    proc = start_ffmpeg()
+                    log(f"画质切换 -> {preset['label']} 输出={out_w}x{out_h} 码率={br}")
+
             try:
                 chunk = chunk_q.get(timeout=1.0)
             except queue.Empty:
@@ -772,6 +827,15 @@ def main():
                     stop_audio = start_audio(args.ffmpeg, sender, stop_evt, stats)
                 if stop_evt.is_set():
                     time.sleep(0.15)  # 给反馈线程收完“投屏码错误”等错误包
+
+            # 画质切换后拿到新编码器的 SPS/PPS：下发 type5 重配置（接收端会重建解码器并要关键帧）
+            if qswitch["pending"] and header_sent and sps and pps:
+                body = struct.pack(">ii", out_w, out_h)
+                body += struct.pack(">i", len(sps)) + sps
+                body += struct.pack(">i", len(pps)) + pps
+                sender.send_frame(5, body)
+                qswitch["pending"] = False
+                log(f"reconfig 已发送: {out_w}x{out_h} csd={len(sps)}/{len(pps)}")
 
             if header_sent and completed:
                 for au, is_key in completed:

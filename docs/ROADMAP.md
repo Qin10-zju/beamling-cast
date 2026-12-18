@@ -1,6 +1,8 @@
 # Roadmap
 
 ## Near term (v0.10.x and next)
+- [x] In-cast quality hot-switch on both phone (`CastService.requestQuality` + type 5 reconfig) and PC (`--control-file` / `.beamling.mode`) senders (v0.11.5).
+- [x] Full UI review + adversarial re-check of phone (prep / casting / remote card / scanner) and PC console, incl. draggable-area and QR-angle handling (v0.11.5).
 - [x] Receiver on-device verification on Android 9 armeabi-v7a projector (waiting UI, PIN error,
       control sheet, 1080p + audio, feedback RTT/latency, wrong-PIN error code, directed-broadcast discovery).
 - [ ] Phone sender on-device regression of the new UI + ABR / need-key feedback path + in-app QR scanner camera path.

@@ -87,6 +87,8 @@ public class ReceiverActivity extends Activity {
 
     private SurfaceView surfaceView;
     private LinearLayout waitingPanel, topBar, ctrlPanel, waitError;
+    /** 等待页容器：宽屏直接居中 waitingPanel，窄屏用 ScrollView 包住避免小屏溢出 */
+    private View waitingContainer;
     private TextView waitErrorText, waitHint, statusTop, ctrlInfo;
     private TextView closeBtn, discBtn;
     private LinearLayout qrCard;
@@ -129,6 +131,7 @@ public class ReceiverActivity extends Activity {
     private ServerSocket serverSocket;
     private DatagramSocket discoverySocket;
     private ServerSocket updateServer;
+    private java.util.concurrent.ExecutorService httpPool;
     private volatile String apkSha = null;
 
     private static final int QUEUE_CAP_LATENCY = 2;
@@ -322,6 +325,7 @@ public class ReceiverActivity extends Activity {
             try { if (old.serverSocket != null) old.serverSocket.close(); } catch (Exception ignore) { }
             try { if (old.discoverySocket != null) old.discoverySocket.close(); } catch (Exception ignore) { }
             try { if (old.updateServer != null) old.updateServer.close(); } catch (Exception ignore) { }
+            try { if (old.httpPool != null) old.httpPool.shutdownNow(); } catch (Exception ignore) { }
             old.serverSocket = null;
             old.discoverySocket = null;
             old.updateServer = null;
@@ -350,13 +354,13 @@ public class ReceiverActivity extends Activity {
 
     // ================= 等待页 UI =================
     private void buildWaitingUi(FrameLayout root) {
+        boolean narrow = getResources().getDisplayMetrics().widthPixels < Ui.dp(this, 820);
         waitingPanel = new LinearLayout(this);
         waitingPanel.setOrientation(LinearLayout.VERTICAL);
         waitingPanel.setGravity(Gravity.CENTER_HORIZONTAL);
-        int hp = Ui.dp(this, 40);
+        int hp = Ui.dp(this, narrow ? 24 : 40);
         waitingPanel.setPadding(hp, Ui.dp(this, 16), hp, Ui.dp(this, 16));
 
-        boolean narrow = getResources().getDisplayMetrics().widthPixels < Ui.dp(this, 820);
         LinearLayout mainRow = new LinearLayout(this);
         mainRow.setOrientation(narrow ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
         mainRow.setGravity(Gravity.CENTER);
@@ -413,15 +417,16 @@ public class ReceiverActivity extends Activity {
         // 四位大号投屏码牌
         LinearLayout pinRow = Ui.row(this);
         pinRow.setGravity(Gravity.CENTER);
+        int tileW = narrow ? 60 : 74, tileH = narrow ? 76 : 90, tileGap = narrow ? 8 : 12;
         for (int i = 0; i < 4; i++) {
-            TextView tile = Ui.text(this, "", 44, Ui.TEXT, Ui.W_MONO_BOLD);
+            TextView tile = Ui.text(this, "", narrow ? 38 : 44, Ui.TEXT, Ui.W_MONO_BOLD);
             tile.setGravity(Gravity.CENTER);
             tile.setIncludeFontPadding(false);
             GradientDrawable tg = Ui.gradientV(this, 0xFF1B2942, 0xFF121C2E, 18, 1.5f, 0xFF35507A);
             tile.setBackground(tg);
             tile.setElevation(Ui.dp(this, 2));
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(Ui.dp(this, 74), Ui.dp(this, 90));
-            if (i > 0) lp.leftMargin = Ui.dp(this, 12);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(Ui.dp(this, tileW), Ui.dp(this, tileH));
+            if (i > 0) lp.leftMargin = Ui.dp(this, tileGap);
             pinRow.addView(tile, lp);
             pinTiles[i] = tile;
         }
@@ -496,16 +501,26 @@ public class ReceiverActivity extends Activity {
         }
         waitingPanel.addView(mainRow);
 
-        // 双端指引卡片
-        LinearLayout guideRow = Ui.row(this);
+        // 双端指引卡片（宽屏并排；窄屏纵向堆叠并撑满内容宽度，避免横向溢出）
+        LinearLayout guideRow = new LinearLayout(this);
+        guideRow.setOrientation(narrow ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
         guideRow.setGravity(Gravity.CENTER);
         LinearLayout g1 = guideCard("手机投屏", "打开 Beamling → 选择本设备", "→ 输入屏幕上 4 位投屏码", Ui.ACCENT, Ui.ACCENT2);
         LinearLayout g2 = guideCard("电脑投屏", "运行 cast-gui.bat 控制台", "→ 选择本设备 → 输入投屏码", Ui.CYAN, Ui.ACCENT);
-        LinearLayout.LayoutParams gp1 = new LinearLayout.LayoutParams(Ui.dp(this, 330), LinearLayout.LayoutParams.WRAP_CONTENT);
-        guideRow.addView(g1, gp1);
-        LinearLayout.LayoutParams gp2 = new LinearLayout.LayoutParams(Ui.dp(this, 330), LinearLayout.LayoutParams.WRAP_CONTENT);
-        gp2.leftMargin = Ui.dp(this, 16);
-        guideRow.addView(g2, gp2);
+        if (narrow) {
+            guideRow.addView(g1, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+            LinearLayout.LayoutParams gp2 = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            gp2.topMargin = Ui.dp(this, 12);
+            guideRow.addView(g2, gp2);
+        } else {
+            LinearLayout.LayoutParams gp1 = new LinearLayout.LayoutParams(Ui.dp(this, 330), LinearLayout.LayoutParams.WRAP_CONTENT);
+            guideRow.addView(g1, gp1);
+            LinearLayout.LayoutParams gp2 = new LinearLayout.LayoutParams(Ui.dp(this, 330), LinearLayout.LayoutParams.WRAP_CONTENT);
+            gp2.leftMargin = Ui.dp(this, 16);
+            guideRow.addView(g2, gp2);
+        }
         waitingPanel.addView(guideRow, Ui.mt(this, 22));
 
         // 脚注：机型 · IP · 端口 · 版本
@@ -513,9 +528,25 @@ public class ReceiverActivity extends Activity {
         waitHint.setGravity(Gravity.CENTER);
         waitingPanel.addView(waitHint, Ui.mt(this, 16));
 
-        FrameLayout.LayoutParams wlp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER);
-        root.addView(waitingPanel, wlp);
+        if (narrow) {
+            // 小屏（竖屏/小投影仪）等待页内容较高：放进 ScrollView，避免底部指引/脚注被裁掉
+            android.widget.ScrollView sv = new android.widget.ScrollView(this);
+            sv.setFillViewport(false);
+            sv.setVerticalScrollBarEnabled(false);
+            sv.setBackgroundColor(Color.TRANSPARENT);
+            FrameLayout.LayoutParams slp = new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+            waitingPanel.setPadding(hp, Ui.dp(this, 20), hp, Ui.dp(this, 24));
+            sv.addView(waitingPanel, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            waitingContainer = sv;
+            root.addView(sv, slp);
+        } else {
+            FrameLayout.LayoutParams wlp = new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER);
+            waitingContainer = waitingPanel;
+            root.addView(waitingPanel, wlp);
+        }
     }
 
     /** 刷新扫码安装二维码（IP 可能变化；无法生成时隐藏卡片） */
@@ -755,6 +786,7 @@ public class ReceiverActivity extends Activity {
             public void run() {
                 surfaceView.setVisibility(View.INVISIBLE);
                 uiHandler.removeCallbacks(hideTopBar);
+                if (waitingContainer != null) waitingContainer.setVisibility(View.VISIBLE);
                 waitingPanel.setVisibility(View.VISIBLE);
                 topBar.animate().cancel();
                 topBar.setAlpha(1f);
@@ -798,7 +830,7 @@ public class ReceiverActivity extends Activity {
                     }
                     surfaceView.setVisibility(View.VISIBLE);
                     surfaceView.bringToFront();
-                    waitingPanel.bringToFront();
+                    if (waitingContainer != null) waitingContainer.bringToFront();
                     topBar.bringToFront();
                     ctrlPanel.bringToFront();
                 } finally {
@@ -815,6 +847,7 @@ public class ReceiverActivity extends Activity {
         runOnUiThread(new Runnable() {
             @Override
             public void run() {
+                if (waitingContainer != null) waitingContainer.setVisibility(View.GONE);
                 waitingPanel.setVisibility(View.GONE);
                 ctrlPanel.setVisibility(View.GONE);
                 statusTop.setText(castingLine(w, h, hasAudio, hdMode, hevc));
@@ -834,11 +867,21 @@ public class ReceiverActivity extends Activity {
             ServerSocket ss = bindServer(UPDATE_PORT, "update");
             updateServer = ss;
             Log.i(TAG, "update server on " + UPDATE_PORT);
+            // v0.11.5：并发处理连接，避免一次 APK 下载/升级上传把 /key 遥控请求或 /show 堵在队列里
+            httpPool = java.util.concurrent.Executors.newFixedThreadPool(6);
             while (running) {
-                Socket c = ss.accept();
-                try { handleUpdateRequest(c); }
-                catch (Exception e) { Log.w(TAG, "update request error", e); }
-                finally { try { c.close(); } catch (Exception ignore) { } }
+                final Socket c = ss.accept();
+                try {
+                    httpPool.execute(new Runnable() {
+                        @Override public void run() {
+                            try { handleUpdateRequest(c); }
+                            catch (Exception e) { Log.w(TAG, "update request error", e); }
+                            finally { try { c.close(); } catch (Exception ignore) { } }
+                        }
+                    });
+                } catch (Exception e) {
+                    try { c.close(); } catch (Exception ignore) { }
+                }
             }
         } catch (Exception e) {
             if (running) Log.w(TAG, "update server ended", e);
@@ -1284,8 +1327,55 @@ public class ReceiverActivity extends Activity {
         }
     }
 
+    /**
+     * v0.11.5：音量+/-/静音直接调用 AudioManager 调整 STREAM_MUSIC（与实体键最终改的是同一系统音量），
+     * 省掉「注入按键 → 厂商音量面板动画 → WAIT_FOR_FINISH 阻塞」约 200ms 的延迟；只在确认无变化时回退注入。
+     */
+    private boolean directAudioKey(int code) {
+        if (code != 24 && code != 25 && code != 164) return false;
+        try {
+            android.media.AudioManager am = (android.media.AudioManager) getSystemService(AUDIO_SERVICE);
+            if (am == null) return false;
+            int stream = android.media.AudioManager.STREAM_MUSIC;
+            int before = am.getStreamVolume(stream);
+            int max = am.getStreamMaxVolume(stream);
+            if (code == 24) {
+                if (before >= max) return true; // 已在最大音量：直接成功（无需注入）
+                am.adjustStreamVolume(stream, android.media.AudioManager.ADJUST_RAISE, 0);
+                int after = am.getStreamVolume(stream);
+                if (after != before) {
+                    Log.i(TAG, "remote audio direct VOL+ " + before + "->" + after);
+                    return true;
+                }
+                return false;
+            }
+            if (code == 25) {
+                if (before <= 0) return true;
+                am.adjustStreamVolume(stream, android.media.AudioManager.ADJUST_LOWER, 0);
+                int after = am.getStreamVolume(stream);
+                if (after != before) {
+                    Log.i(TAG, "remote audio direct VOL- " + before + "->" + after);
+                    return true;
+                }
+                return false;
+            }
+            boolean muteBefore = am.isStreamMute(stream);
+            am.adjustStreamVolume(stream, android.media.AudioManager.ADJUST_TOGGLE_MUTE, 0);
+            boolean muteAfter = am.isStreamMute(stream);
+            if (muteAfter != muteBefore) {
+                Log.i(TAG, "remote audio direct MUTE " + muteBefore + "->" + muteAfter);
+                return true;
+            }
+            return false;
+        } catch (Throwable t) {
+            Log.w(TAG, "direct audio adjust failed: " + t);
+            return false;
+        }
+    }
+
     /** 返回 true 表示按键已交给辅助进程/系统处理 */
     private boolean injectRemoteKey(int code, int repeat) {
+        if (directAudioKey(code)) return true;
         // 厂商特殊键：信号源列表 / 系统设置（直接拉起厂商页面，比注入标准 keycode 可靠）
         if (code == 178) {
             if (launchVendorActivity("com.hisilicon.tvsetting", "com.hisilicon.tvsetting.main.QuickSourceActivity")) return true;
@@ -2085,6 +2175,7 @@ public class ReceiverActivity extends Activity {
         try { if (serverSocket != null) serverSocket.close(); } catch (Exception ignore) { }
         try { if (discoverySocket != null) discoverySocket.close(); } catch (Exception ignore) { }
         try { if (updateServer != null) updateServer.close(); } catch (Exception ignore) { }
+        try { if (httpPool != null) httpPool.shutdownNow(); } catch (Exception ignore) { }
         super.onDestroy();
     }
 }
