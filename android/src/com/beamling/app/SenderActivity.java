@@ -95,7 +95,7 @@ public class SenderActivity extends Activity {
     private LinearLayout setupGroup, manualRow;
     private LinearLayout deviceList;
     private TextView searchBtn, scanBtn, deviceStatus, manualToggle, qualityNote, startBtn, updateBtn;
-    private TextView powerSleepBtn, powerWakeBtn, focusBtn;
+    private TextView powerSleepBtn, powerWakeBtn, focusBtn, launchBtn;
     private volatile boolean powerBusy = false;
     private TextView recvVerText, upgradeBtn;
     private volatile boolean installBusy = false;
@@ -441,7 +441,15 @@ public class SenderActivity extends Activity {
         pwrRow.addView(focusBtn, flp);
         pwrCard.addView(pwrRow, Ui.mt(this, 10));
 
-        TextView pwrTip = Ui.text(this, "轻休眠保持联网，开播自动亮屏 · 自动对焦约 15 秒", 11.5f, Ui.MUTED, Ui.W_REG);
+        // v0.11.3：投影仪未运行 Beamling 时远程启动（HTTP /show，连不上再由 root 辅助进程 LAN 8768 am start）
+        launchBtn = smallButton("启动投影仪 Beamling", 0xFFDCE9FF);
+        launchBtn.setBackground(Ui.ripple(this, Ui.roundStroke(this, 0xFF1A2A45, 12, 1, 0xFF35538A), 12, 0x33FFFFFF));
+        launchBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { projectorLaunch(); }
+        });
+        pwrCard.addView(launchBtn, Ui.mt(this, 8));
+
+        TextView pwrTip = Ui.text(this, "轻休眠保持联网，开播自动亮屏 · 自动对焦约 15 秒 · 未启动 Beamling 时可远程启动", 11.5f, Ui.MUTED, Ui.W_REG);
         pwrCard.addView(pwrTip, Ui.mt(this, 8));
         setupGroup.addView(pwrCard, Ui.mt(this, 12));
 
@@ -1254,6 +1262,7 @@ public class SenderActivity extends Activity {
         powerSleepBtn.setAlpha(0.55f);
         powerWakeBtn.setAlpha(0.55f);
         focusBtn.setAlpha(0.55f);
+        launchBtn.setAlpha(0.55f);
         showBanner(sleep ? "正在让投影仪进入轻休眠…" : "正在唤醒投影仪…", false);
         new Thread(new Runnable() {
             @Override public void run() {
@@ -1278,6 +1287,7 @@ public class SenderActivity extends Activity {
                             powerSleepBtn.setAlpha(1f);
                             powerWakeBtn.setAlpha(1f);
                             focusBtn.setAlpha(1f);
+                            launchBtn.setAlpha(1f);
                         }
                     });
                 }
@@ -1356,6 +1366,45 @@ public class SenderActivity extends Activity {
         }
     }
 
+    // ================= 投影仪 Beamling：启动 / 切回（/show → LAN 8768 am start） =================
+    private void projectorLaunch() {
+        if (powerBusy) return;
+        final String ip = getTargetIp();
+        if (ip.isEmpty()) {
+            showBanner("请先选择投影仪或填写 IP，再启动投影仪", true);
+            return;
+        }
+        String pin = pinView != null ? pinView.getPin() : "";
+        if (pin == null || pin.length() != 4) pin = lastPin != null ? lastPin : "";
+        final String fpin = pin;
+        powerBusy = true;
+        powerSleepBtn.setAlpha(0.55f);
+        powerWakeBtn.setAlpha(0.55f);
+        focusBtn.setAlpha(0.55f);
+        launchBtn.setAlpha(0.55f);
+        showBanner("正在启动投影仪 Beamling…", false);
+        new Thread(new Runnable() {
+            @Override public void run() {
+                String r;
+                try {
+                    r = ProjectorOpener.open(ip, 8767, fpin);
+                } catch (Throwable t) {
+                    r = ProjectorOpener.UNREACHABLE;
+                }
+                runOnUiOnUiThread(ProjectorOpener.friendly(r), !ProjectorOpener.isOk(r));
+                powerBusy = false;
+                runOnUiThread(new Runnable() {
+                    @Override public void run() {
+                        powerSleepBtn.setAlpha(1f);
+                        powerWakeBtn.setAlpha(1f);
+                        focusBtn.setAlpha(1f);
+                        launchBtn.setAlpha(1f);
+                    }
+                });
+            }
+        }, "projector-launch").start();
+    }
+
     // ================= 投影仪自动对焦：GET /focus =================
     private void projectorFocus() {
         if (powerBusy) return;
@@ -1368,6 +1417,7 @@ public class SenderActivity extends Activity {
         powerSleepBtn.setAlpha(0.55f);
         powerWakeBtn.setAlpha(0.55f);
         focusBtn.setAlpha(0.55f);
+        launchBtn.setAlpha(0.55f);
         showBanner("正在通知投影仪自动对焦…", false);
         new Thread(new Runnable() {
             @Override public void run() {
@@ -1390,6 +1440,7 @@ public class SenderActivity extends Activity {
                             powerSleepBtn.setAlpha(1f);
                             powerWakeBtn.setAlpha(1f);
                             focusBtn.setAlpha(1f);
+                            launchBtn.setAlpha(1f);
                         }
                     });
                 }

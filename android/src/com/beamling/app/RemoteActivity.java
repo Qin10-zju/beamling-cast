@@ -228,7 +228,7 @@ public class RemoteActivity extends Activity {
 
         // ---- 底部扩展：回投屏 / 对焦 / 设置 ----
         LinearLayout row5 = Ui.row(this);
-        TextView showBtn = chip("回投屏", true);
+        TextView showBtn = chip("投屏界面", true);
         showBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { sendShow(); }
         });
@@ -503,27 +503,19 @@ public class RemoteActivity extends Activity {
         });
     }
 
-    /** 一键回到投屏画面：把后台的投影仪 Beamling 接收界面拉回前台（投屏不中断） */
+    /** 一键回到/启动投屏画面：Beamling 在后台则切回前台（投屏不中断）；没启动则由辅助进程拉起接收界面 */
     private void sendShow() {
         if (ip.isEmpty()) { flash("请先选择投影仪并填写 IP", true); return; }
-        flash("正在切回投影仪 Beamling 画面…", false);
+        flash("正在打开投影仪 Beamling 画面…", false);
         pool.execute(new Runnable() {
             @Override public void run() {
-                HttpURLConnection conn = null;
+                String r;
                 try {
-                    String url = "http://" + ip + ":" + port + "/show?pin=" + URLEncoder.encode(pin, "UTF-8");
-                    conn = (HttpURLConnection) new URL(url).openConnection();
-                    conn.setConnectTimeout(1200);
-                    conn.setReadTimeout(2000);
-                    conn.setRequestMethod("GET");
-                    String body = readBody(conn);
-                    if (body.contains("\"ok\":true")) flash("已切回投影仪 Beamling 画面", false);
-                    else flash("投影仪未响应（可能已关机或断网）", true);
-                } catch (Exception e) {
-                    flash("无法连接投影仪：" + e.getMessage(), true);
-                } finally {
-                    if (conn != null) conn.disconnect();
+                    r = ProjectorOpener.open(ip, port, pin);
+                } catch (Throwable t) {
+                    r = ProjectorOpener.UNREACHABLE;
                 }
+                flash(ProjectorOpener.friendly(r), !ProjectorOpener.isOk(r));
             }
         });
     }

@@ -2,6 +2,15 @@
 
 All notable changes to Beamling are documented here.
 
+## v0.11.3 — 手机远程启动投影仪 Beamling + `/show` 校验 PIN 与后台启动兜底（2026-12-19）
+
+- **投影仪没启动 Beamling 也能远程打开**：投影仪端 `KeyDaemon`（root，init 服务 `beamling_keyd`）新增 LAN 监听 `0.0.0.0:8768`，接受一行 `LAUNCH pin=<4位投屏码>`；读取 App `shared_prefs/beamling_recv.xml` 的投屏码校验（每 IP 60s 内错 5 次锁 30s），通过后 `am start -n com.beamling.app/.ReceiverActivity` 拉起/切回接收界面；回复 `ok / bad_pin / locked / err`。实测进程被 kill 后（8767 无监听）8768 返回 ok，约 1–3 秒后接收界面到前台、8767 恢复监听。
+- **手机端统一入口 `ProjectorOpener`**：先 `GET /show?pin=`（Beamling 已运行：前台或后台），失败再走 `投影仪IP:8768` 的 `LAUNCH pin=`；返回 shown / launched / bad_pin / locked / no_helper / unreachable 并映射中文提示。发送页「投影仪控制」卡新增「启动投影仪 Beamling」按钮；遥控悬浮卡片底部按钮改为「投屏界面」（后台→切回，未启动→启动）。
+- **`/show` 加固**：增加 `pin` 校验（错误返回 `bad_pin`）；并在 App 内 `startActivity` 被 ROM 拦截（日志 `ActivityManager: Activity start request from 10054 stopped`）时，由同机 `127.0.0.1:8768` 的 root 辅助进程 `am start` 兜底。实测 `/show` 在投屏或非投屏后台场景都能切回前台（173 ms）。
+- **`am start` 细节**：从 root 辅助进程启动时不要带 `-f 0x10200000`（`REORDER_TO_FRONT`）——实测新进程启动的新任务会落到非前台 stack 不显示；普通 `am start -n com.beamling.app/.ReceiverActivity` 在「进程被杀、任务不存在」和「后台任务存在」两种场景都能拉起/切到前台。
+- 版本：v0.11.3 / versionCode 31。
+- 验证：JVM `ProjectorOpener` 实测 wrong pin→bad_pin、前台/后台→shown、kill 进程后→launched（1.1s）；投影仪重启后 `/version` 31/0.11.3、`beamling_keyd=running`、8768 可连；发送页 720×1280 截图「启动投影仪 Beamling」按钮显示正常；`tests/test_pc.py` 5/5 PASS、GUI `--smoke` 通过。
+
 ## v0.11.2 — 遥控器改为可拖动悬浮卡片 + 修复方向键注入 + 一键回投屏（2026-12-19）
 
 - **修复方向/OK/返回/菜单等按键不生效**：`KeyDaemon` 原来用 `injectInputEvent(..., 0)`（ASYNC）注入，厂商 ROM 的 `InputDispatcher` 报 `Asynchronous input event injection failed` 并丢弃（只有 HOME/音量/对焦等全局键被 WindowManager 拦截才生效）。改为 `WAIT_FOR_FINISH(1)` 同步注入，并用 `SOURCE_KEYBOARD`；实测投影仪桌面焦点可用方向键移动、`totti dispatchKeyEvent : 22`。

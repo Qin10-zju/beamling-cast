@@ -1056,16 +1056,33 @@ public class ReceiverActivity extends Activity {
             out.write(body);
             out.flush();
         } else if ("/show".equals(path)) {
-            // 手机遥控器「回投屏」：把后台的 Beamling 接收界面拉回前台（投屏会话不中断，Surface 重建后自动恢复画面）
-            boolean ok = true;
-            try {
-                ReceiverService.wakeTemporarily();
-                bringToFront();
-            } catch (Exception e) {
-                ok = false;
-                Log.w(TAG, "/show failed", e);
+            // 手机遥控器「投屏界面」：校验投屏码后把后台的接收界面拉回前台（投屏会话不中断，Surface 重建后自动恢复画面）
+            String pinParam = "";
+            for (String kv : query.split("&")) {
+                int eq = kv.indexOf('=');
+                if (eq <= 0) continue;
+                if ("pin".equals(kv.substring(0, eq))) {
+                    try { pinParam = java.net.URLDecoder.decode(kv.substring(eq + 1), "UTF-8"); } catch (Exception ignore) { }
+                }
             }
-            byte[] body = ("{\"ok\":" + ok + "}").getBytes("UTF-8");
+            boolean ok = true;
+            String err = "";
+            if (!String.valueOf(sessionPin).equals(pinParam)) {
+                ok = false;
+                err = "bad_pin";
+            } else {
+                try {
+                    ReceiverService.wakeTemporarily();
+                    bringToFront();
+                    // 某些 ROM 会拦截后台应用的 startActivity（日志 Activity start request from uid stopped）：
+                    // 再让本机 root 辅助进程用 am start 兜底把界面拉到前台（若辅助服务未运行则忽略）
+                    requestLocalWake();
+                } catch (Exception e) {
+                    ok = false;
+                    Log.w(TAG, "/show failed", e);
+                }
+            }
+            byte[] body = ("{\"ok\":" + ok + (err.isEmpty() ? "" : ",\"error\":\"" + err + "\"") + "}").getBytes("UTF-8");
             String head = "HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\n"
                     + "Cache-Control: no-store\r\n"
                     + "Content-Length: " + body.length + "\r\nConnection: close\r\n\r\n";
@@ -1422,6 +1439,25 @@ public class ReceiverActivity extends Activity {
     }
 
     /** 待机被唤醒时把本 Activity 重新拉到前台（幂等：已在前台时无副作用）。 */
+    /** 通过本机 root 辅助进程（127.0.0.1:8768）am start 兜底：绕过 ROM 对后台应用 startActivity 的拦截 */
+    private void requestLocalWake() {
+        java.net.Socket s = null;
+        try {
+            s = new java.net.Socket();
+            s.connect(new java.net.InetSocketAddress("127.0.0.1", 8768), 250);
+            s.setSoTimeout(3500);
+            java.io.OutputStream os = s.getOutputStream();
+            os.write(("LAUNCH pin=" + sessionPin + "\n").getBytes("UTF-8"));
+            os.flush();
+            java.io.BufferedReader br = new java.io.BufferedReader(new java.io.InputStreamReader(s.getInputStream(), "UTF-8"));
+            String r = br.readLine();
+            Log.i(TAG, "/show local wake: " + r);
+        } catch (Throwable ignore) {
+        } finally {
+            if (s != null) try { s.close(); } catch (Throwable ignore) { }
+        }
+    }
+
     private static void bringToFront() {
         ReceiverActivity a = inst;
         if (a == null) return;

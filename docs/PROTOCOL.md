@@ -149,7 +149,7 @@ bytes data[len]
 | `GET /wake` | `200 application/json`：`{"ok":true}`；点亮屏幕 30 秒并拉起接收界面（不建立投屏会话） |
 | `GET /focus` | `200 application/json`：`{"ok":true}` 或 `{"ok":false,"error":"busy_casting\|no_focus_app"}`；等待态下确保 `sys.threeto.bootcompleted=1` 并拉起厂商对焦组件 `com.threeto.autofocus/.MainActivity`（约 10–20 秒，完成后自动回到接收界面）；投屏中拒绝 |
 | `GET /key`（v0.11.0，v0.11.2 修复注入模式） | `200 application/json`：`{"ok":true}` 或 `{"ok":false,"error":"bad_code\|bad_pin\|no_key_inject"}`；参数 `code=<KeyCode>&repeat=<1..20>&pin=<投屏码>`；校验投屏码后：178 → 厂商 `QuickSourceActivity`，2005 → `MainSettings`，其余经 root 辅助进程 `KeyDaemon`（`127.0.0.1:18768` + token 文件校验）以 `INJECT_INPUT_EVENT_MODE_WAIT_FOR_FINISH` 同步注入 `InputManager.injectInputEvent`；键码 141/142（F+/F−）由厂商 WindowManager 识别为 `KEYCODE_FOCUS_UP/DOWN` 驱动对焦电机 |
-| `GET /show`（v0.11.2） | `200 application/json`：`{"ok":true}`；把后台的投影仪 Beamling 接收界面拉回前台（`FLAG_ACTIVITY_REORDER_TO_FRONT`，投屏会话不中断，Surface 重建后自动恢复画面）；手机遥控器「回投屏」按钮使用 |
+| `GET /show`（v0.11.2，v0.11.3 校验投屏码） | `200 application/json`：`{"ok":true}` 或 `{"ok":false,"error":"bad_pin"}`；校验 `?pin=<投屏码>` 后把后台的投影仪 Beamling 接收界面拉回前台（`REORDER_TO_FRONT`，投屏会话不中断，Surface 重建后自动恢复画面）；若 ROM 拦截后台应用 `startActivity`（日志 `Activity start request from uid stopped`），再由本机 root 辅助进程 `127.0.0.1:8768` 用 `am start` 兜底 |
 | `POST /install`（v0.9.0） | 请求体为原始 APK 字节（`Content-Length` ≤ 16 MiB）。接收端校验：可解析 APK → 包名必须是 `com.beamling.app` → `versionCode` 必须大于已装版本 → 签名必须与已装版本一致；通过后写入 cache 并调起系统安装器（`content://com.beamling.app.update/update.apk`，**需在投影仪上确认**；无静默安装）。响应 `200 application/json`：`{"ok":true,"mode":"prompt","versionCode":N}` 或 `{"ok":false,"error":"bad_apk\|wrong_package\|not_newer\|signature_mismatch\|bad_length\|incomplete\|read_failed\|install_failed"}` |
 | 其它 | `404 text/plain`（v0.10.0 起；此前返回 200 提示文本，曾导致旧客户端把提示当安装包而 SHA 校验失败） |
 
@@ -166,6 +166,12 @@ bytes data[len]
 - 任何 TCP 8765 新连接都会触发接收端 `ACQUIRE_CAUSES_WAKEUP` 点亮屏幕并拉起接收界面（不要求先完成 header）。
 - 若设备 `persist.sys.suspend.mode=lightsleep` 且接收端未被息屏强杀，`/sleep` 后 Wi-Fi 仍在线、8765/8767 继续监听，随后可直接投屏或 `/wake`。
 - 普通安装且未激活设备管理时 `/sleep` 返回 `no_permission`；未开启轻休眠（`shutdown`）时待机等同于关机，网络断开。
+
+远程启动投影仪 Beamling（v0.11.3，root 辅助进程 LAN 8768）：
+- 投影仪端 Beamling 完全没启动（8767 无监听）时，`GET /show` 不可达；手机改连 `投影仪IP:8768` 发送一行 TCP 文本 `LAUNCH pin=<4位投屏码>`。
+- 投影仪端 init 服务 `beamling_keyd`（root，`KeyDaemon`）读取 App 保存的投屏码（`/data/data/com.beamling.app/shared_prefs/beamling_recv.xml`，5 秒缓存）校验；每 IP 60 秒内错 5 次锁 30 秒。
+- 通过后执行 `am start -n com.beamling.app/.ReceiverActivity`（不加 `REORDER_TO_FRONT`：实测从 root 辅助进程带该 flag 新建任务会落到非前台 Stack），把接收界面拉起/切回前台；回复 `ok` / `bad_pin` / `locked` / `err`。
+- 手机端统一逻辑（`ProjectorOpener`）：先 `GET /show?pin=`（Beamling 已运行，前台或后台），连不上再试 8768；发送页「投影仪控制 → 启动投影仪 Beamling」与遥控卡片底部「投屏界面」使用同一套逻辑。
 
 ## 8. 兼容性与演进约束
 
