@@ -56,6 +56,7 @@ public class CastService extends Service {
     private static final int FB_MAGIC = 0x5A;
 
     static final String ACTION_STOP = "com.beamling.app.STOP";
+    static final String ACTION_TOGGLE_MUTE = "com.beamling.app.TOGGLE_MUTE";
 
     // ---- 供 SenderActivity 轮询的状态（跨进程内静态）----
     static volatile boolean active = false;       // 服务在运行（含连接中）
@@ -115,6 +116,11 @@ public class CastService extends Service {
         if (ACTION_STOP.equals(intent.getAction())) {
             stopCurrent();
             return START_NOT_STICKY;
+        }
+        if (ACTION_TOGGLE_MUTE.equals(intent.getAction())) {
+            muted = !muted;
+            try { startForegroundCompat(); } catch (Throwable ignore) { }
+            return START_STICKY;
         }
         final int code = intent.getIntExtra("code", 0);
         final Intent data = intent.getParcelableExtra("data");
@@ -194,6 +200,8 @@ public class CastService extends Service {
                 new Intent(this, SenderActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), flags);
         android.app.PendingIntent stop = android.app.PendingIntent.getService(this, 1,
                 new Intent(this, CastService.class).setAction(ACTION_STOP), flags);
+        android.app.PendingIntent mute = android.app.PendingIntent.getService(this, 2,
+                new Intent(this, CastService.class).setAction(ACTION_TOGGLE_MUTE), flags);
 
         Notification.Builder b;
         if (Build.VERSION.SDK_INT >= 26) {
@@ -211,7 +219,10 @@ public class CastService extends Service {
                 .setOngoing(true)
                 .setContentIntent(open)
                 .addAction(new Notification.Action.Builder(
-                        android.R.drawable.ic_menu_close_clear_cancel, "停止投屏", stop).build());        Notification n = b.build();
+                        android.R.drawable.ic_lock_silent_mode, muted ? "取消静音" : "静音", mute).build())
+                .addAction(new Notification.Action.Builder(
+                        android.R.drawable.ic_menu_close_clear_cancel, "停止投屏", stop).build());
+        Notification n = b.build();
         if (Build.VERSION.SDK_INT >= 29) {
             startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);
         } else {

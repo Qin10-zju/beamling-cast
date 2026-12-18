@@ -863,9 +863,10 @@ public class ReceiverActivity extends Activity {
         }
         String[] parts = new String(lineBuf.toByteArray(), "UTF-8").split(" ");
         String method = parts.length >= 1 ? parts[0] : "GET";
-        String path = parts.length >= 2 ? parts[1] : "/";
-        int q = path.indexOf('?');
-        if (q >= 0) path = path.substring(0, q);
+        String target = parts.length >= 2 ? parts[1] : "/";
+        int q = target.indexOf('?');
+        String query = q >= 0 ? target.substring(q + 1) : "";
+        String path = q >= 0 ? target.substring(0, q) : target;
 
         // 读完请求头再响应，避免未读数据触发 TCP RST（同时解析 Content-Length / Expect）
         try { c.setSoTimeout(300); } catch (Exception ignore) { }
@@ -964,6 +965,41 @@ public class ReceiverActivity extends Activity {
             int r;
             while ((r = fis.read(buf)) > 0) out.write(buf, 0, r);
             fis.close();
+            out.flush();
+        } else if ("/key".equals(path)) {
+            // 手机遥控模拟器：GET /key?code=<keyCode>&pin=<投屏码>[&repeat=1..20]
+            // 通过 root 辅助进程（KeyDaemon）把按键注入投影仪；投屏码校验防止局域网任意人乱按。
+            String pinParam = "", codeParam = "", repeatParam = "";
+            for (String kv : query.split("&")) {
+                int eq = kv.indexOf('=');
+                if (eq <= 0) continue;
+                String k = kv.substring(0, eq), v = kv.substring(eq + 1);
+                try { v = java.net.URLDecoder.decode(v, "UTF-8"); } catch (Exception ignore) { }
+                if ("pin".equals(k)) pinParam = v;
+                else if ("code".equals(k)) codeParam = v;
+                else if ("repeat".equals(k)) repeatParam = v;
+            }
+            boolean ok = false;
+            String err = "";
+            int code = -1, repeat = 1;
+            try { code = Integer.parseInt(codeParam); } catch (Exception ignore) { }
+            try { if (!repeatParam.isEmpty()) repeat = Integer.parseInt(repeatParam); } catch (Exception ignore) { }
+            repeat = Math.max(1, Math.min(20, repeat));
+            if (code <= 0 || code > 3000) {
+                err = "bad_code";
+            } else if (!String.valueOf(sessionPin).equals(pinParam)) {
+                err = "bad_pin";
+            } else {
+                ok = injectRemoteKey(code, repeat);
+                if (!ok) err = "no_key_inject";
+                else Log.i(TAG, "remote key injected code=" + code + " x" + repeat);
+            }
+            byte[] body = ("{\"ok\":" + ok + (err.isEmpty() ? "" : ",\"error\":\"" + err + "\"") + "}").getBytes("UTF-8");
+            String head = "HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\n"
+                    + "Cache-Control: no-store\r\n"
+                    + "Content-Length: " + body.length + "\r\nConnection: close\r\n\r\n";
+            out.write(head.getBytes("UTF-8"));
+            out.write(body);
             out.flush();
         } else if ("/sleep".equals(path) || "/wake".equals(path)) {
             boolean isSleep = "/sleep".equals(path);
@@ -1134,6 +1170,114 @@ public class ReceiverActivity extends Activity {
         } catch (Exception e) {
             Log.w(TAG, "launch projector focus failed", e);
         }
+    }
+
+    // ================= 遥控按键注入（KeyDaemon） =================
+    private static final int KEYD_PORT = 18768;
+    private static volatile String keyTokenCache;
+
+    private boolean sendKeyDaemon(int code, int repeat) {
+        java.net.Socket ks = null;
+        try {
+            ks = new java.net.Socket();
+            ks.connect(new java.net.InetSocketAddress("127.0.0.1", KEYD_PORT), 180);
+            ks.setSoTimeout(700);
+            String tok = keyDaemonToken();
+            if (tok == null) return false;
+            java.io.OutputStream os = ks.getOutputStream();
+            os.write((tok + "," + code + "," + repeat + "\n").getBytes("UTF-8"));
+            os.flush();
+            java.io.BufferedReader br = new java.io.BufferedReader(
+                    new java.io.InputStreamReader(ks.getInputStream(), "UTF-8"));
+            String resp = br.readLine();
+            return "ok".equals(resp);
+        } catch (Exception e) {
+            return false;
+        } finally {
+            if (ks != null) try { ks.close(); } catch (Exception ignore) { }
+        }
+    }
+
+    private static String keyDaemonToken() {
+        String t = keyTokenCache;
+        if (t != null) return t;
+        java.io.FileInputStream fis = null;
+        try {
+            java.io.File f = new java.io.File("/data/misc/beamling_key_token");
+            if (!f.exists() || f.length() <= 0 || f.length() > 256) return null;
+            fis = new java.io.FileInputStream(f);
+            byte[] b = new byte[(int) f.length()];
+            int off = 0, r;
+            while (off < b.length && (r = fis.read(b, off, b.length - off)) > 0) off += r;
+            t = new String(b, 0, off, "UTF-8").trim();
+            if (t.isEmpty()) return null;
+            keyTokenCache = t;
+            return t;
+        } catch (Throwable e) {
+            return null;
+        } finally {
+            if (fis != null) try { fis.close(); } catch (Throwable ignore) { }
+        }
+    }
+
+    private boolean isKeyDaemonAlive() {
+        java.net.Socket ks = null;
+        try {
+            ks = new java.net.Socket();
+            ks.connect(new java.net.InetSocketAddress("127.0.0.1", KEYD_PORT), 180);
+            return true;
+        } catch (Exception e) {
+            return false;
+        } finally {
+            if (ks != null) try { ks.close(); } catch (Exception ignore) { }
+        }
+    }
+
+    private void ensureKeyDaemon() {
+        if (!isKeyDaemonAlive()) Log.w(TAG, "key daemon not running (init service beamling_keyd?)");
+    }
+
+    private boolean launchVendorActivity(String pkg, String cls) {
+        try {
+            Intent it = new Intent();
+            it.setClassName(pkg, cls);
+            it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(it);
+            return true;
+        } catch (Throwable t) {
+            Log.w(TAG, "launch " + pkg + "/" + cls + " failed: " + t);
+            return false;
+        }
+    }
+
+    /** 返回 true 表示按键已交给辅助进程/系统处理 */
+    private boolean injectRemoteKey(int code, int repeat) {
+        // 厂商特殊键：信号源列表 / 系统设置（直接拉起厂商页面，比注入标准 keycode 可靠）
+        if (code == 178) {
+            if (launchVendorActivity("com.hisilicon.tvsetting", "com.hisilicon.tvsetting.main.QuickSourceActivity")) return true;
+        } else if (code == 2005) {
+            if (launchVendorActivity("com.android.tv.settings", "com.android.tv.settings.MainSettings")) return true;
+        }
+        if (sendKeyDaemon(code, repeat)) return true;
+        // 无 daemon 时的基础降级（无需 root 的按键）
+        try {
+            android.media.AudioManager am = (android.media.AudioManager) getSystemService(AUDIO_SERVICE);
+            if (am != null && (code == 24 || code == 25 || code == 164)) {
+                int dir = code == 24 ? android.media.AudioManager.ADJUST_RAISE
+                        : code == 25 ? android.media.AudioManager.ADJUST_LOWER
+                        : android.media.AudioManager.ADJUST_TOGGLE_MUTE;
+                am.adjustStreamVolume(android.media.AudioManager.STREAM_MUSIC, dir, 0);
+                return true;
+            }
+            if (code == 3) {
+                Intent home = new Intent(Intent.ACTION_MAIN);
+                home.addCategory(Intent.CATEGORY_HOME);
+                home.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(home);
+                return true;
+            }
+        } catch (Throwable ignore) { }
+        return false;
     }
 
     private void performSleep() {

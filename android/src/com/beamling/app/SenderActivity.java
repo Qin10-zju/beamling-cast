@@ -129,6 +129,8 @@ public class SenderActivity extends Activity {
     private boolean updateBusy = false, pendingUpdate = false;
     private Handler handler = new Handler(Looper.getMainLooper());
     private ScrollView scroll;
+    private LinearLayout headerTitle;
+    private TextView remoteBtn;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -217,14 +219,27 @@ public class SenderActivity extends Activity {
         updateBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { checkUpdate(); }
         });
+        remoteBtn = Ui.text(this, "遥控器", 12, 0xFF9DBBFF, Ui.W_MED);
+        remoteBtn.setPadding(Ui.dp(this, 11), Ui.dp(this, 6), Ui.dp(this, 11), Ui.dp(this, 6));
+        remoteBtn.setBackground(Ui.ripple(this, Ui.round(this, Ui.ACCENT_TINT, 100), 100, 0x33FFFFFF));
+        remoteBtn.setClickable(true);
+        remoteBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { openRemote(); }
+        });
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        rlp.rightMargin = Ui.dp(this, 6);
+        brand.addView(remoteBtn, rlp);
         brand.addView(updateBtn);
         parent.addView(brand);
 
+        headerTitle = Ui.col(this);
         TextView title = Ui.text(this, "投屏到投影仪", 24, Ui.TEXT, Ui.W_BOLD);
         title.setLetterSpacing(-0.01f);
-        parent.addView(title, Ui.mt(this, 16));
+        headerTitle.addView(title, Ui.mt(this, 16));
         TextView sub = Ui.text(this, "同一 WiFi 自动发现 · 局域网直连 · 不经过服务器", 12, Ui.SUB, Ui.W_REG);
-        parent.addView(sub, Ui.mt(this, 5));
+        headerTitle.addView(sub, Ui.mt(this, 5));
+        parent.addView(headerTitle);
     }
 
     private void showBanner(String msg, boolean error) {
@@ -548,6 +563,10 @@ public class SenderActivity extends Activity {
         cllp.leftMargin = Ui.dp(this, 8);
         linkRow.addView(castLink, cllp);
         hero.addView(linkRow, Ui.mt(this, 14));
+        hero.setClickable(true);
+        hero.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { showCastDetails(); }
+        });
         castGroup.addView(hero);
 
         LinearLayout ctrlRow = Ui.row(this);
@@ -570,13 +589,34 @@ public class SenderActivity extends Activity {
         ctrlRow.addView(minimizeBtn, nlp);
         castGroup.addView(ctrlRow, Ui.mt(this, 14));
 
-        stopBtn = Ui.dangerButton(this, "停止投屏");
-        stopBtn.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { stopCast(); }
+        stopBtn = Ui.dangerButton(this, "长按停止投屏");
+        final Runnable stopRunner = new Runnable() {
+            @Override public void run() { stopCast(); }
+        };
+        stopBtn.setOnTouchListener(new View.OnTouchListener() {
+            @Override public boolean onTouch(View v, android.view.MotionEvent e) {
+                int a = e.getActionMasked();
+                if (a == android.view.MotionEvent.ACTION_DOWN) {
+                    v.setPressed(true);
+                    stopBtn.setText("继续长按停止投屏…");
+                    handler.postDelayed(stopRunner, 650);
+                    return true;
+                }
+                if (a == android.view.MotionEvent.ACTION_UP || a == android.view.MotionEvent.ACTION_CANCEL) {
+                    v.setPressed(false);
+                    handler.removeCallbacks(stopRunner);
+                    if (stopBtn != null) stopBtn.setText("长按停止投屏");
+                    if (a == android.view.MotionEvent.ACTION_UP) {
+                        showBanner("按住约 0.6 秒停止投屏（防误触）", false);
+                    }
+                    return true;
+                }
+                return false;
+            }
         });
         castGroup.addView(stopBtn, Ui.mt(this, 10));
 
-        TextView hint = Ui.text(this, "切到后台或锁屏后投屏继续运行 · 可从通知栏随时停止", 11.5f, Ui.MUTED, Ui.W_REG);
+        TextView hint = Ui.text(this, "点仪表盘看链路详情 · 切后台/锁屏继续投屏 · 通知栏可静音/停止", 11.5f, Ui.MUTED, Ui.W_REG);
         hint.setGravity(Gravity.CENTER);
         castGroup.addView(hint, Ui.mt(this, 12));
     }
@@ -600,8 +640,11 @@ public class SenderActivity extends Activity {
         castingUi = true;
         uiStartAt = SystemClock.uptimeMillis();
         hideBanner();
+        headerTitle.setVisibility(View.GONE);
+        updateBtn.setVisibility(View.GONE);
         setupGroup.setVisibility(View.GONE);
         castGroup.setVisibility(View.VISIBLE);
+        stopBtn.setText("长按停止投屏");
         castPulse.start();
         refreshCastUi();
         // 立即启动状态 ticker（不能只依赖 onResume：某些机型录屏授权弹窗不触发 pause/resume，
@@ -618,6 +661,8 @@ public class SenderActivity extends Activity {
         castPulse.cancel();
         castDot.setAlpha(1f);
         castGroup.setVisibility(View.GONE);
+        headerTitle.setVisibility(View.VISIBLE);
+        updateBtn.setVisibility(View.VISIBLE);
         setupGroup.setVisibility(View.VISIBLE);
         handler.removeCallbacks(ticker);
         searchBtn.setText(devices.isEmpty() ? "搜索" : "重新搜索");
@@ -692,6 +737,7 @@ public class SenderActivity extends Activity {
         if (muteBtn != null) {
             muteBtn.setVisibility(audio ? View.VISIBLE : View.GONE);
             muteBtn.setText(CastService.muted ? "取消静音" : "静音");
+            muteBtn.setTextColor(CastService.muted ? Ui.WARN : Ui.TEXT);
         }
         if (!CastService.curFeedback) {
             statVals[3].setText("—");
@@ -1025,6 +1071,63 @@ public class SenderActivity extends Activity {
         showSetupUi();
         startBtn.setText("开始投屏");
         showBanner("已停止投屏", false);
+    }
+
+    // ================= v0.11.0：遥控器入口 + 链路详情 =================
+    private void openRemote() {
+        String ip = getTargetIp();
+        if (ip.isEmpty()) {
+            showBanner("请先选择投影仪或填写 IP，再打开遥控器", true);
+            return;
+        }
+        String pin = pinView != null ? pinView.getPin() : "";
+        if (pin.length() != 4) pin = lastPin != null ? lastPin : "";
+        if (pin.length() != 4) {
+            showBanner("请先输入 4 位投屏码（遥控器请求会校验投屏码）", true);
+            return;
+        }
+        try {
+            Intent it = new Intent(this, RemoteActivity.class);
+            it.putExtra(RemoteActivity.EXTRA_IP, ip);
+            it.putExtra(RemoteActivity.EXTRA_PIN, pin);
+            it.putExtra(RemoteActivity.EXTRA_NAME, prefs.getString("last_name", ""));
+            it.putExtra(RemoteActivity.EXTRA_PORT, 8767);
+            startActivity(it);
+        } catch (Exception e) {
+            showBanner("无法打开遥控器：" + e.getMessage(), true);
+        }
+    }
+
+    private void showCastDetails() {
+        StringBuilder sb = new StringBuilder();
+        long sec = CastService.startedAt > 0 ? Math.max(0, (System.currentTimeMillis() - CastService.startedAt) / 1000) : 0;
+        sb.append("设备：").append(targetLabel()).append("\n");
+        sb.append("画质档位：").append(Q_NAMES[quality]).append(" · ").append(CastService.curHevc ? "H.265" : "H.264").append("\n");
+        sb.append("画面：").append(CastService.curW).append("×").append(CastService.curH).append("\n");
+        sb.append(String.format(Locale.US, "实时码率：%.1f Mbps\n", CastService.curBitrate / 1000000.0));
+        sb.append("声音：").append(!CastService.curAudio ? "无声" : (CastService.muted ? "已静音" : "带声音")).append("\n");
+        sb.append("端到端延迟：").append(CastService.curLatencyMs < 0 ? "未知/静止" : CastService.curLatencyMs + " ms").append("\n");
+        sb.append("接收队列深度：").append(CastService.curRxQueue).append(" 帧\n");
+        sb.append("反馈通道：").append(CastService.curFeedback ? "已启用（协议 v3）" : "旧接收端/无反馈").append("\n");
+        sb.append(String.format(Locale.US, "已投屏时长：%02d:%02d\n", sec / 60, sec % 60));
+        sb.append("目标：").append(getTargetIp()).append(":8765");
+        final String text = sb.toString();
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("投屏链路详情")
+                .setMessage(text)
+                .setPositiveButton("复制诊断信息", new android.content.DialogInterface.OnClickListener() {
+                    @Override public void onClick(android.content.DialogInterface d, int w) {
+                        try {
+                            android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                            if (cm != null) cm.setPrimaryClip(android.content.ClipData.newPlainText("Beamling", text));
+                            showBanner("已复制诊断信息", false);
+                        } catch (Exception e) {
+                            showBanner("复制失败：" + e.getMessage(), true);
+                        }
+                    }
+                })
+                .setNegativeButton("关闭", null)
+                .show();
     }
 
     @Override

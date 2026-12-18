@@ -2,6 +2,15 @@
 
 All notable changes to Beamling are documented here.
 
+## v0.11.0 — 手机遥控模拟器 + 投屏中 UI 增强 + 后台投屏验证（2026-12-19）
+
+- **遥控模拟器（手机端 + 接收端 `/key`）**：新增 `RemoteActivity`（电源/信号源/设置/方向+OK/返回/主页/菜单/音量±/静音/自动对焦；方向与音量长按连发）；接收端 HTTP 8767 新增 `GET /key?code=<KeyCode>&repeat=<1..20>&pin=<4位投屏码>`，校验投屏码后经 root 辅助进程（`KeyDaemon`，只监听 `127.0.0.1:18768`，token 文件 `/data/misc/beamling_key_token` 仅 root 与 Beamling 可读）用 `InputManager.injectInputEvent` 注入按键；信号源（178）与设置（2005）直接拉起厂商 `QuickSourceActivity` / `MainSettings`。普通安装无注入权限时降级支持音量/静音/主页/信号源/设置/自动对焦。
+- **投屏中界面增强**：投屏态隐藏标题与「检查更新」、标题栏保留紧凑「遥控器」按钮；点击仪表盘弹出「投屏链路详情」（设备/档位/编码/分辨率/码率/声音/延迟/队列/反馈/时长）并可复制诊断信息；停止投屏改为按住约 0.65 秒防误触；静音按钮醒目显示并联动通知栏；通知栏新增「静音/取消静音」action；新增 `CastTileService` 快捷设置磁贴（一键开始/停止）。
+- **后台投屏验证**：在投影仪实测 `HOME` 切后台再打开 Beamling：会话保持、发送端 0 丢帧、重新进入后自动重建视频解码并恢复；无需额外代码改动（`vdec` 已支持 surface 重建 + 反馈请求关键帧）。
+- **投影仪配置（本机）**：`/system/bin/beamling-keyd.sh` + `/init.bigfish.rc` 服务 `beamling_keyd`（root、`ulimit -v unlimited`、Android env）；token 文件；`su` 权限已恢复原样（root:shell 4750）。
+- 版本：v0.11.0 / versionCode 28；协议帧格式不变（v3）。
+- 验证：投影仪实机 `/key` 音量 2→3→2、主页、信号源、设置、方向/OK 均成功；`tests/test_pc.py` 5/5 PASS；待手机安装 v0.11.0 实机回归遥控 UI 与投屏仪表盘交互。
+
 ## v0.10.3 — 修复手机投屏页只剩顶部品牌行；接收端启动恢复 App 轻休眠属性（2026-12-19）
 
 - **修复投屏中界面只显示「Beamling + 检查更新」**（Xiaomi 17 Pro Max / HyperOS 4 实测）：`SenderActivity` 的 `ScrollView` 原来开启 `fillViewport=true`，投屏页内容比视口矮时会被强制按 EXACT 视口高度（2404 px）重新测量；该机型框架在此约束下把首个子项（横向品牌行）量成全部可用高度 2230 px，导致标题、副标题、投屏仪表盘与按钮全部被量成 0 高度（诊断实测 `#0 h=2230 / #1 h=0 / #2 h=0 / #5 h=0`），品牌行内部垂直居中，于是表现为页面中央孤零零一行。修复：`setFillViewport(false)`（按内容自然高度从顶部排列，准备页仍可滚动），同时去掉 ScrollView 与内容之间多余的 `FrameLayout holder` 并显式 `setGravity(TOP)`；投屏页恢复完整仪表盘（计时、画面、码率、声音、延迟、链路健康、静音、最小化、停止投屏）。
