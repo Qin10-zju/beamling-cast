@@ -31,17 +31,15 @@ does not send telemetry. This document states clearly what it does and does not 
    Anyone on the LAN can also call `/sleep` / `/wake` / `/focus` (availability nuisance only; `/focus`
    only relaunches the installed vendor autofocus activity and is refused while casting). Keep your signing
    keystore private. If you sideload a modded APK signed with another key you must uninstall first.
-5. **QR code carries the PIN (v0.10.0)**: the waiting-screen QR encodes the APK download URL plus the
-   current 4-digit casting PIN in its query string, so anyone who can photograph the screen can read
-   both. This is equivalent to the PIN already being displayed on the same screen in large digits; do
-   not show the waiting screen on a public/untrusted display. The query string is ignored when the URL
-   is opened in a browser (APK download only).
-4. **QR code on the waiting screen** exposes the receiver's LAN IP and the APK download URL to
-   anyone who can see the screen; treat the screen as semi-public in shared spaces.
-6. **Discovery spoofing**: a rogue device can answer `BEAMLING_DISCOVER` with its own IP. The
+4. **QR code on the waiting screen** exposes the receiver's LAN IP, the APK download URL, and —
+   since v0.10.0 — the current 4-digit casting PIN (carried in the query string) to anyone who can
+   see or photograph the screen. This is equivalent to the PIN already being shown in large digits on
+   the same screen; do not display the waiting screen on a public/untrusted display. The query string
+   is ignored when the URL is opened in a browser (APK download only).
+5. **Discovery spoofing**: a rogue device can answer `BEAMLING_DISCOVER` with its own IP. The
    sender still needs the receiver's PIN; the user should verify the device name/IP before casting.
-7. **No authentication on the feedback socket**: only relevant once a session is established.
-8. **Audio capture scope**: `AudioPlaybackCapture` only captures apps that allow capture. Voicemail,
+6. **No authentication on the feedback socket**: only relevant once a session is established.
+7. **Audio capture scope**: `AudioPlaybackCapture` only captures apps that allow capture. Voicemail,
    phone calls and DRM-protected playback are excluded by Android. The app never opens the
    microphone; the `RECORD_AUDIO` permission is required by the platform for playback capture and is
    used for nothing else.

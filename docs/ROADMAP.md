@@ -1,6 +1,6 @@
 # Roadmap
 
-## Near term (v0.7.x)
+## Near term (v0.10.x and next)
 - [x] Receiver on-device verification on Android 9 armeabi-v7a projector (waiting UI, PIN error,
       control sheet, 1080p + audio, feedback RTT/latency, wrong-PIN error code, directed-broadcast discovery).
 - [ ] Phone sender on-device regression of the new UI + ABR / need-key feedback path + in-app QR scanner camera path.

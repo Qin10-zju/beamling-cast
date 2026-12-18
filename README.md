@@ -2,12 +2,23 @@
   <img src="docs/images/icon-512.png" width="96" alt="Beamling icon">
 </p>
 
-<h1 align="center">Beamling · 开源局域网无线投屏</h1>
+<h1 align="center">Beamling · 开源局域网无线投屏<br>
+<sub>Open-source LAN screen casting &amp; mirroring</sub></h1>
+
+<p align="center">
+  <a href="README.md"><b>简体中文</b></a> · <a href="README.en.md">English</a>
+</p>
 
 <p align="center">
   <strong>开源局域网无线投屏：手机 / Windows 电脑 → Android 投影仪 / 电视</strong><br>
+  <strong>Open-source LAN screen casting: Android phone / Windows PC → Android projector / TV</strong><br>
   零账号、零广告、无时长限制、不经过任何服务器 —— 一个 APK 同时是接收端和发送端。<br>
-  <sub><b>Beamling</b> = <b>beam</b>（光束）+ <b>-ling</b>（小巧）：像投影仪投在墙上的那一束小光。</sub>
+  No account, no ads, no time limit, no cloud relay — one APK works as both receiver and sender.
+</p>
+
+<p align="center">
+  <sub><b>Beamling</b> = <b>beam</b>（光束）+ <b>-ling</b>（小巧）：像投影仪投在墙上的那一束小光。<br>
+  <b>Beamling</b> = <b>beam</b> + <b>-ling</b> (small): a little beam of light thrown on the wall.</sub>
 </p>
 
 <p align="center">
@@ -33,7 +44,13 @@
 - **电脑端**：`ffmpeg` 抓屏 + H.264，WASAPI 回环录音，深色图形控制台一键投屏；
 - **投影仪端**：极简硬解 + 按比例显示，4 位投屏码，单客户端，自带基于反馈通道的自适应码率与错误提示。
 
-> 状态：v0.10.0（首个公开版本 v0.8.0 由内部代号 MiniCast 更名为 Beamling）。Windows 发送端、协议回归测试与 **Android 接收端**（Android 9 投影仪：等待页、投屏码/错误提示、控制面板、1080p 带声音、反馈通道 RTT 2–27 ms / 端到端延迟约 10–30 ms；v0.8.1 新增待机/唤醒与待机自动亮屏；v0.8.2 新增 PIN 失败限速锁定；v0.8.3 手机端新增投影仪待机/唤醒；v0.9.0 等待页新增扫码安装二维码与手机给投影仪升级；v0.9.1 重做手机/入口页排版并修正遥控器焦点；v0.10.0 一码多用（安装+扫码投屏）、手机扫码投屏、设备角色自动识别、投影仪自动对焦与旧版更新兼容）已实机验证；Android **手机发送端**的新界面、扫码相机与 ABR 待真机回归。详见 [CHANGELOG.md](CHANGELOG.md)。
+## 当前状态
+
+**最新版本 v0.10.0**：一码多用（相机扫码安装 + App 内扫码投屏）、设备角色自动识别、投影仪自动对焦、旧版 MiniCast 更新兼容；同时修复旧客户端更新校验失败，以及发送端投屏中的仪表盘交互与断线反馈。
+
+- **已实机验证**：Windows 发送端；Android 接收端（Android 9 投影仪：等待页、投屏码/错误提示、控制面板、1080p 带声音、反馈通道 RTT 2–27 ms / 端到端延迟约 10–30 ms）；协议回归测试。
+- **待真机回归**：Android 手机发送端的新界面、扫码相机路径与自适应码率（ABR）。
+- 首个公开版本 v0.8.0 由内部代号 MiniCast 更名而来；版本历史（v0.8.1 待机/唤醒、v0.8.2 PIN 限速锁定、v0.8.3 手机端待机/唤醒、v0.9.0 扫码安装与手机给投影仪升级、v0.9.1 排版重做与遥控器焦点、v0.10.0 一码多用等）详见 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 界面预览
 
@@ -56,7 +73,7 @@ Android 手机发送端采用同一套代码绘制视觉：设备发现卡片、
 - **反向反馈通道（协议 v3）**：接收端每 200 ms 回 36 字节状态包并即时回显心跳 —— 发送端获得真实 RTT/端到端延迟、接收队列深度、`needKey` 与错误码；手机端据此做动态码率（ABR）和快速断线提示。
 - **静止画面保活**：独立 `type 6` 心跳解决手机静止/息屏时编码器不出帧被误判断线的问题，并向后兼容旧接收端。
 - **横竖屏自适应**：旋转时复用同一个 `VirtualDisplay`（规避 Android 14+ 单次 `createVirtualDisplay` 限制），通过 `type 5` 重配置让接收端切换尺寸并重建解码器。
-- **投屏码 + 单客户端**：接收端显示 4 位投屏码，错误码/错误投屏码直接给出可读提示；第二路连接立即拒绝。
+- **投屏码 + 单客户端**：接收端显示 4 位投屏码，错误码/错误投屏码直接给出可读提示；第二路连接立即拒绝；连续 5 次输错后按来源 IP 锁定 30 秒（v0.8.2）。
 - **投屏中交互与断线反馈（v0.10.0）**：手机发送端投屏仪表盘（计时、码率、画面、声音、延迟、静音、最小化、停止）由独立 ticker 实时驱动；投影仪异常退出或 WiFi 静默断开时，发送端 4 秒内判定并回到准备页显示错误横幅。
 - **即时发现**：UDP 8766 探测—单播应答（<200 ms），同时发全局广播与本机 `/24` 定向广播（多网卡 Windows 更稳）；支持手动输入 IP。
 - **自我更新**：投影仪端 HTTP 8767 提供当前 APK，手机端一键检查更新（SHA-256 校验 + 系统安装器签名校验；SHA 不符自动重试一次；兼容更名前 MiniCast v0.7 旧客户端请求的 `/MiniCast.apk` 路径）。
@@ -102,7 +119,7 @@ Android 手机发送端采用同一套代码绘制视觉：设备发现卡片、
 2. 输入投影仪屏幕上的 4 位投屏码（扫码投屏会自动填入）。
 3. 选择画质：**流畅**（720p / 低延迟）/ **标准**（1080p，推荐）/ **超清**（1080p 高码率）。
 4. 点「开始投屏」，按系统顺序允许：通知 → 录音（仅用于系统内录，不会打开麦克风）→ 录屏。
-5. 投屏中可查看实时码率、分辨率、声音与延迟；支持静音、最小化去播放视频、停止。
+5. 投屏中可查看实时码率、分辨率、声音与延迟；支持静音、最小化、停止。
 6. 投影仪端的等待界面也可被手机端的「检查更新」访问，一键升级手机 App。
 
 > 旋转手机不会中断投屏；竖屏时画面按住长边限幅自动适配。退出投屏可点「停止投屏」或通知栏按钮。
@@ -143,7 +160,7 @@ python pc/projector_ctl.py --ip 192.168.1.50 wake    # 点亮屏幕并回到接�
 1. **让待机保持联网**：部分海思/创维方案把 `persist.sys.suspend.mode`（及 `setting_standby_mode`）设为 `lightsleep` 后，息屏只关背光并挂起，Wi-Fi/ADB 仍在线（默认 `shutdown` 则是真关机，网络断开）。这通常需要 root/adb，且不是所有机型都支持。
 2. **允许接收端待机存活**：有些厂商在息屏时会强制停止第三方应用（即使前台服务）；可把 APK 作为系统应用安装（`/system/priv-app` 或 `/system/app`，manifest 加 `android:persistent="true"`，必要时加入厂商白名单）。普通安装无法绕过厂商强杀，此时待机后只保留「唤醒/投屏」不受影响。
 3. **授权待机控制**：在投影仪上激活设备管理（`adb shell dpm set-active-admin com.beamling.app/.BeamlingAdminReceiver`，或系统设置 → 设备管理器；部分 TV 系统需存在 `android.software.device_admin` 特性）。之后手机 App「让投影仪待机」或 PC 控制台「待机」会调用 `lockNow()` 进入系统休眠；若接收端是拥有 `DEVICE_POWER` 的特权系统应用则直接调用 `goToSleep()`。
-4. **在哪控制**：手机端打开 Beamling 发送页（选好投影仪或填了 IP 后）→ 页面底部「投影仪控制」卡片 → 「待机 / 唤醒 / 自动对焦」；PC 端控制台按钮或 `pc/projector_ctl.py`。自动对焦通过接收端 `GET /focus` 拉起厂商对焦组件（约 11–19 秒，投影仪需装有该组件，投屏中会返回 `busy_casting`）。
+4. **在哪控制**：手机端打开 Beamling 发送页（选好投影仪或填了 IP 后）→ 页面底部「投影仪控制」卡片 → 「待机 / 唤醒 / 自动对焦」；PC 端控制台按钮或 `pc/projector_ctl.py`。自动对焦通过接收端 `GET /focus` 拉起厂商对焦组件（约 10–20 秒，投影仪需装有该组件，投屏中会返回 `busy_casting`）。
 
 不支持该机制的投影仪不受影响：投屏、声音、反馈与自更新等全部功能照常，只是不能通过软件进入待机或从待机唤醒（仍用遥控器/智能插座）。
 
@@ -154,8 +171,8 @@ python pc/projector_ctl.py --ip 192.168.1.50 wake    # 点亮屏幕并回到接�
   - 手机已装 App：发送页点「扫码投屏」→ App 内相机识别二维码 → 自动填入投影仪 IP 与投屏码并直接开始投屏。
 - **设备角色自动识别（v0.10.0）**：同一 APK 安装后打开自动进入对应角色（投影仪/电视 → 接收端；手机/平板 → 发送端），无需手动选择；发送页底部保留「切换角色」入口。
 - **手机给投影仪升级（v0.9.0）**：手机上打开 Beamling 发送页，选好投影仪后滑到「投影仪端 App」卡片点「检测并升级投影仪端」——App 会先读取投影仪端版本，较低时把本机 APK 推给投影仪；投影仪会弹出系统安装界面，用遥控器确认即可。
-- **投影仪自动对焦（v0.10.0）**：手机发送页「投影仪控制」→「自动对焦」，接收端调用厂商对焦组件（`com.threeto.autofocus`）重新对焦，约 15 秒；投屏中会拒绝（`busy_casting`），不支持的机型返回 `no_focus_app` 并给出提示。
-- **旧版 MiniCast（v0.7.0）升级兼容（v0.10.0）**：若手机还装着更名前的旧版，其「检查更新」请求的是 `/MiniCast.apk`；接收端现在把该路径别名为当前 Beamling APK（`/version` 哈希一致），旧客户端可正常下载并调起系统安装器安装 Beamling（安装后请卸载旧版权 MiniCast）。
+- **投影仪自动对焦（v0.10.0）**：手机发送页「投影仪控制」→「自动对焦」，接收端调用厂商对焦组件（`com.threeto.autofocus`）重新对焦，约 10–20 秒；投屏中会拒绝（`busy_casting`），不支持的机型返回 `no_focus_app` 并给出提示。
+- **旧版 MiniCast（v0.7.0）升级兼容（v0.10.0）**：若手机还装着更名前的旧版，其「检查更新」请求的是 `/MiniCast.apk`；接收端现在把该路径别名为当前 Beamling APK（`/version` 哈希一致），旧客户端可正常下载并调起系统安装器安装 Beamling（安装后请卸载旧版权名称 MiniCast）。
 - **限制**：投影仪必须已安装 Beamling 接收端并在线（没有任何接收端时手机无法凭空安装）；系统常驻（`android:persistent`）安装的版本不能被安装器覆盖，需要按上文手动更新 `/system/priv-app` 中的 APK 并重启；不同签名的包无法覆盖安装（会得到「签名不一致」提示）。
 
 ## 画质档位
@@ -197,7 +214,7 @@ flowchart LR
   TV -- "HTTP 8767 /Beamling.apk（自更新）" --> Phone
 ```
 
-协议细节（握手、帧格式、反馈包字段、心跳、探测、兼容矩阵）见 **[docs/PROTOCOL.md](docs/PROTOCOL.md)**；线程模型、关键取舍与故障行为见 **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**。
+协议细节（握手、帧格式、反馈包字段、心跳、探测、兼容矩阵）见 **[docs/PROTOCOL.md](docs/PROTOCOL.md)**（中文）；线程模型、关键取舍与故障行为见 **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**（英文）。
 
 ## 构建
 
@@ -232,7 +249,7 @@ python tests/test_pc.py
 - **两端都需要安装 Beamling**：它不实现系统级 Miracast / Wi-Fi Direct，因此不会出现在系统「无线显示」列表里；老设备没有 Wi-Fi Direct 时这正是可用的替代路径。
 - **不支持 DRM / 受保护内容与通话音频**：`AudioPlaybackCapture` 的系统限制。
 - **单客户端**：同一时刻只有一路投屏；第二路会被立即拒绝。
-- **安全模型**：局域网明文、4 位投屏码无尝试限速；请只在可信的家庭/办公 Wi-Fi 使用，详见 [docs/SECURITY.md](docs/SECURITY.md)。
+- **安全模型**：局域网明文；4 位投屏码自 v0.8.2 起有失败限速（同一 IP 60 秒内 5 次失败锁定 30 秒），但仍不足以对抗不可信网络中的窃听；请只在可信的家庭/办公 Wi-Fi 使用，详见 [docs/SECURITY.md](docs/SECURITY.md)。
 - **平台限制**：PC 发送端目前仅支持 Windows；PC 编码为 H.264；Android 发送端是否使用 H.265 取决于设备编码器。
 - **待机/开机依赖机型**：默认 `shutdown` 待机等于真关机、断网，无法网络唤醒；仅当机型支持并启用轻休眠（如 `persist.sys.suspend.mode=lightsleep`）且接收端未被厂商息屏强杀时，v0.8.1 才能待机保网 + 投屏自动唤醒（见「投影仪待机与唤醒」）。其他情况仍需遥控器 / 红外 / 智能插座 / HDMI-CEC。
 - **版本兼容**：v0.8.0 将包名改为 `com.beamling.app`、握手魔数改为 `BLST`、发现前缀改为 `BEAMLING`，与改名前的内部 v0.6/v0.7 构建不互通；请两端都安装 v0.8.0+。
@@ -240,7 +257,7 @@ python tests/test_pc.py
 
 ## 路线图
 
-见 [docs/ROADMAP.md](docs/ROADMAP.md)：PIN 限速、会话加密、mDNS 发现、Linux/macOS 发送端、Android TV Leanback 支持等。
+见 [docs/ROADMAP.md](docs/ROADMAP.md)：会话加密、mDNS 发现、Linux/macOS 发送端、Android TV Leanback 支持、手机发送端自适应分辨率等。
 
 ## 项目结构
 
@@ -250,11 +267,12 @@ android/                 Android 工程源码（无 Gradle，纯 Framework）
   build.sh               可移植构建脚本（JDK + Android SDK 命令行工具）
   res/                   应用图标与通知图标
   res/xml/device_admin.xml 设备管理策略（仅 force-lock，用于待机控制）
-  src/com/beamling/app/  ReceiverActivity / ReceiverService / BeamlingAdminReceiver / CastService / SenderActivity / Ui / PinView ...
+  libs/zxing-core-3.5.3.jar  二维码解码（Apache-2.0）
+  src/com/beamling/app/  ReceiverActivity / ReceiverService / BeamlingAdminReceiver / CastService / SenderActivity / ScanActivity / Ui / PinView ...
 pc/
   cast.py                Windows 发送端（采集、编码、协议、反馈）
   cast_gui.py            深色 Canvas 控制台（含投影仪待机/唤醒按钮）
-  projector_ctl.py       投影仪待机/唤醒命令行工具（HTTP 8767 /sleep /wake）
+  projector_ctl.py       投影仪待机/唤醒命令行工具（HTTP 8767 /sleep /wake /focus）
   requirements.txt       Python 依赖
   *.bat / cast-*.bat     双击启动脚本
 tests/                   mock 接收端与协议回归测试
@@ -268,17 +286,3 @@ docs/                    协议、架构、安全、路线图与图片
 ## 许可证
 
 [MIT](LICENSE) © 2026 Beamling Contributors
-
----
-
-## English overview (short)
-
-**Beamling** is an open-source LAN screen-casting / screen-mirroring tool: cast your **Android phone** or **Windows PC** screen and audio to an **Android projector / TV**. A single dependency-free APK works as both receiver and sender; a Windows console (`pc/cast_gui.py`) drives the PC side with `ffmpeg`. Keywords: screen mirroring, screen casting, wireless display, Android TV, projector, Miracast / AirPlay alternative, local network, low latency, no ads, open source.
-
-Highlights: timestamped A/V frames with audio-master sync, bounded queue that drops only at keyframe boundaries, camera-style feedback channel (RTT / latency / receiver queue / need-key / error codes) with adaptive bitrate on phones, heartbeats so static screens never time out, rotation that reuses a single `VirtualDisplay` (Android 14 safe), 4-digit PIN, instant UDP probe discovery, and HTTP self-update served by the receiver.
-
-Docs: [Protocol v3](docs/PROTOCOL.md) · [Architecture](docs/ARCHITECTURE.md) · [Security model](docs/SECURITY.md) · [Roadmap](docs/ROADMAP.md) · [Changelog](CHANGELOG.md).
-
-Build APK: `bash android/build.sh` (JDK 17 + Android SDK platform 34 & build-tools 34). Run PC sender: `pip install -r pc/requirements.txt`, install `ffmpeg`, then `python pc/cast_gui.py`. Tests: `python tests/test_pc.py`.
-
-License: MIT.
