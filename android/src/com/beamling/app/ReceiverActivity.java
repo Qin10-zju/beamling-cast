@@ -274,6 +274,7 @@ public class ReceiverActivity extends Activity {
 
         startPulse();
         showWaiting(null);
+        ensureAppStandbyProp();
 
         new Thread(new Runnable() { @Override public void run() { acceptLoop(); } }, "accept").start();
         new Thread(new Runnable() { @Override public void run() { discoveryLoop(); } }, "discovery").start();
@@ -1085,6 +1086,28 @@ public class ReceiverActivity extends Activity {
         } catch (Exception e) {
             return false;
         }
+    }
+
+    /**
+     * 遥控器电源键（HiTvService Util.gotoStandBy 读 setting_standby_mode=shutdown）走真关机，风扇停、断网；
+     * 本 App 的 /sleep 走 goToSleep/lockNow → SCREEN_OFF，由 HiSuspend 读 persist.sys.suspend.mode=lightsleep
+     * 进入轻休眠（保 Wi-Fi，可 /wake 与投屏自动唤醒）。
+     * 真关机时厂商 HiRMBroadcastReceiver 会把持久属性 persist.sys.suspend.mode 改回 shutdown，
+     * 因此接收端启动时把它恢复为 lightsleep；不改 setting_standby_mode，遥控器关机仍是真关机。
+     */
+    private static void ensureAppStandbyProp() {
+        try {
+            Class<?> sp = Class.forName("android.os.SystemProperties");
+            Object cur = sp.getMethod("get", String.class).invoke(null, "persist.sys.suspend.mode");
+            if ("lightsleep".equals(cur)) return;
+            sp.getMethod("set", String.class, String.class).invoke(null, "persist.sys.suspend.mode", "lightsleep");
+            Log.i(TAG, "restored persist.sys.suspend.mode=lightsleep (was " + cur + ")");
+        } catch (Throwable t) {
+            Log.w(TAG, "ensureAppStandbyProp via reflection failed: " + t);
+        }
+        try {
+            Runtime.getRuntime().exec(new String[]{"/system/bin/setprop", "persist.sys.suspend.mode", "lightsleep"});
+        } catch (Throwable ignore) { }
     }
 
     /** 厂商对焦组件要求系统属性 sys.threeto.bootcompleted=1 才真正执行（否则 onCreate 直接 finish） */

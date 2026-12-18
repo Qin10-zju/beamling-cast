@@ -148,17 +148,17 @@ public class SenderActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         scroll = new ScrollView(this);
-        scroll.setFillViewport(true);
+        // 不用 fillViewport：内容比视口短时若被强行拉成 EXACT 视口高度，Android 16/HyperOS 4 会把首个子项
+        // （品牌行）量成全部可用高度、其后标题/投屏仪表盘全变 0 高度，表现为只剩顶部「检查更新」。
+        scroll.setFillViewport(false);
         scroll.setBackgroundColor(Color.TRANSPARENT);
 
         // 宽屏（横屏手机 / 平板 / 电视）居中限宽，避免卡片与按钮被拉得又宽又空
-        FrameLayout holder = new FrameLayout(this);
         LinearLayout content = Ui.col(this);
         int screenW = getResources().getDisplayMetrics().widthPixels;
         int contentW = Math.min(screenW, Ui.dp(this, 560));
         content.setPadding(Ui.dp(this, 20), Ui.dp(this, 22), Ui.dp(this, 20), Ui.dp(this, 36));
-        holder.addView(content, new FrameLayout.LayoutParams(contentW, ViewGroup.LayoutParams.WRAP_CONTENT,
-                Gravity.TOP | Gravity.CENTER_HORIZONTAL));
+        content.setGravity(Gravity.TOP);
 
         buildHeader(content);
         banner = Ui.row(this);
@@ -171,8 +171,8 @@ public class SenderActivity extends Activity {
         buildSetup(content);
         buildCast(content);
 
-        scroll.addView(holder, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        scroll.addView(content, new FrameLayout.LayoutParams(contentW, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP | Gravity.CENTER_HORIZONTAL));
         root.addView(scroll, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         setContentView(root);

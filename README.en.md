@@ -46,11 +46,11 @@ Many older Android projectors and TV boxes (for example, Hisilicon-based 2019-er
 
 ## Status
 
-**Latest: v0.10.0** — one QR for everything (camera scan to install + in-app scan to cast), automatic device-role selection, projector autofocus, and upgrade compatibility for legacy MiniCast clients; also fixes the legacy update checksum failure and adds the in-cast dashboard interactions and disconnect feedback on the phone sender.
+**Latest: v0.10.3** — one QR for everything (camera scan to install + in-app scan to cast), automatic device-role selection, projector autofocus, and upgrade compatibility for legacy MiniCast clients. v0.10.3 fixes the in-cast screen showing only the top brand row on Android 16 / HyperOS 4 (`ScrollView.fillViewport` force-stretch made the first row absorb all height and left every following child at 0 px), and makes the receiver restore `persist.sys.suspend.mode=lightsleep` on startup so the app standby/wake feature coexists with real remote-key shutdown (`setting_standby_mode=shutdown`).
 
-- **Verified on real hardware**: Windows sender; Android receiver (Android 9 projector: waiting screen, PIN and error prompts, control sheet, 1080p with audio, feedback RTT 2–27 ms / end-to-end latency about 10–30 ms); PC protocol regression tests.
-- **Pending on-device regression**: new Android phone sender UI, camera QR scanner path, and adaptive bitrate (ABR).
-- The first public release v0.8.0 was renamed from the internal codename MiniCast. Version history (v0.8.1 standby/wake, v0.8.2 PIN rate-limiting, v0.8.3 phone-side standby/wake, v0.9.0 QR install and phone-to-projector upgrade, v0.9.1 layout rework and remote focus, v0.10.0 one-QR and more) is in [CHANGELOG.md](CHANGELOG.md) (Chinese).
+- **Verified on real hardware**: Windows sender; Android receiver (Android 9 projector: waiting screen, PIN and error prompts, control sheet, 1080p with audio, feedback RTT 2–27 ms / end-to-end latency about 10–30 ms); Android phone sender casting dashboard (verified on Xiaomi 17 Pro Max / HyperOS 4); PC protocol regression tests.
+- **Pending on-device regression**: camera QR scanner path and adaptive bitrate (ABR) on Android phone senders (casting dashboard verified on real hardware).
+- The first public release v0.8.0 was renamed from the internal codename MiniCast. Version history (v0.8.1 standby/wake, v0.8.2 PIN rate-limiting, v0.8.3 phone-side standby/wake, v0.9.0 QR install and phone-to-projector upgrade, v0.9.1 layout rework and remote focus, v0.10.0 one-QR and more, v0.10.3 cast-screen layout fix) is in [CHANGELOG.md](CHANGELOG.md) (Chinese).
 
 ## Screenshots
 

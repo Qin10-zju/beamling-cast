@@ -2,6 +2,13 @@
 
 All notable changes to Beamling are documented here.
 
+## v0.10.3 — 修复手机投屏页只剩顶部品牌行；接收端启动恢复 App 轻休眠属性（2026-12-19）
+
+- **修复投屏中界面只显示「Beamling + 检查更新」**（Xiaomi 17 Pro Max / HyperOS 4 实测）：`SenderActivity` 的 `ScrollView` 原来开启 `fillViewport=true`，投屏页内容比视口矮时会被强制按 EXACT 视口高度（2404 px）重新测量；该机型框架在此约束下把首个子项（横向品牌行）量成全部可用高度 2230 px，导致标题、副标题、投屏仪表盘与按钮全部被量成 0 高度（诊断实测 `#0 h=2230 / #1 h=0 / #2 h=0 / #5 h=0`），品牌行内部垂直居中，于是表现为页面中央孤零零一行。修复：`setFillViewport(false)`（按内容自然高度从顶部排列，准备页仍可滚动），同时去掉 ScrollView 与内容之间多余的 `FrameLayout holder` 并显式 `setGravity(TOP)`；投屏页恢复完整仪表盘（计时、画面、码率、声音、延迟、链路健康、静音、最小化、停止投屏）。
+- **接收端启动恢复 App 轻休眠属性**：真关机时厂商 `HiRMBroadcastReceiver` 会把 `persist.sys.suspend.mode` 写回 `shutdown`；`ReceiverActivity.onCreate` 现在检查并恢复为 `lightsleep`（实测：置 `shutdown` 后重启接收端自动变回 `lightsleep`），保持 App「待机 / 唤醒 / 投屏自动唤醒」可用；不改 `setting_standby_mode`，遥控器电源键仍走厂商 `shutdown` 真关机（灯灭、风扇停）。
+- 版本：v0.10.3 / versionCode 27；协议帧格式不变（v3）。
+- 验证：投影仪实机 `/version` versionCode 27；HyperOS 4 手机投屏仪表盘实拍显示计时 00:11、画面 496×1080 H.265、实时码率 10.0 Mbps、声音 带声音、端到端延迟 3 ms、连接优秀及静音/最小化/停止投屏按钮；接收端 `persist.sys.suspend.mode` 自动恢复实测通过；PC 协议回归 `tests/test_pc.py` 5/5 PASS，GUI `--smoke` 通过。
+
 ## v0.10.0 — 扫码投屏（一码多用）+ 角色自动识别 + 投影仪自动对焦 + 旧版升级修复（2026-12-18）
 
 - **修复旧版 MiniCast 手机端「检查更新」报 SHA-256 不符**：根因是更名前 v0.7.0 更新器请求 `/MiniCast.apk`，新接收端对未知路径返回 `200` 提示文本被当成安装包；现 `/MiniCast.apk` 别名到当前 APK（与 `/version` 的 `sha256` 一致），未知路径改为 `404`；`/version` 每次按当前文件重新计算 SHA-256 并加 `Cache-Control: no-store`；发送端校验失败时重取一次版本与安装包后再判定，并校验 APK 魔数 `PK`。
