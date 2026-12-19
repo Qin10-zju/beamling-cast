@@ -67,10 +67,14 @@
 
 Android 手机发送端采用同一套代码绘制视觉：设备发现卡片、4 格投屏码、三档画质卡、投屏仪表盘（计时/画面/码率/声音/延迟 + 链路健康）；投影仪投屏中可按遥控器 OK 呼出控制面板（焦点高亮，默认停在「收起」）。
 
-<p align="center">
-  <img src="docs/images/remote-card.png" width="360" alt="Floating remote card with physical-remote layout">
-  <br><sub>手机悬浮遥控卡片（v0.11.4 实机截图，v0.11.5 沿用）：右侧贴边悬浮圆钮打开，卡片贴右下、宽约屏宽 62%；按实体遥控器复刻电源/信号源、圆形方向键 + OK、返回/菜单、音量摇杆、主页/静音、F+ / F− 对焦，底部一行「投屏界面 / 对焦 / 设置」。卡片内除按钮外的文字与空白处按住即可拖动（6dp 阈值）</sub>
-</p>
+<table align="center">
+  <tr>
+    <td align="center"><img src="docs/images/remote-fab.png" width="280" alt="发送页右侧的悬浮遥控圆钮"><br><sub>发送页 · 右侧贴边「遥控」悬浮圆钮</sub></td>
+    <td align="center"><img src="docs/images/remote-fab-open.png" width="280" alt="点开后悬浮遥控卡片叠加在手机界面上"><br><sub>点开后 · 卡片叠加在手机界面上</sub></td>
+  </tr>
+</table>
+
+<p align="center"><sub>v0.11.4 实机截图（v0.11.5 沿用同款布局，IP / 设备名 / 投屏码已脱敏）：卡片贴右下、宽约屏宽 62%，按实体遥控器复刻电源/信号源、圆形方向键 + OK、返回/菜单、音量摇杆、主页/静音、F+ / F− 对焦，底部一行「投屏界面 / 对焦 / 设置」。卡片内除按钮外的文字与空白处按住即可拖动（6dp 阈值）</sub></p>
 
 ## 特性
 

@@ -67,10 +67,14 @@ Many older Android projectors and TV boxes (for example, Hisilicon-based 2019-er
 
 The Android phone sender is drawn with the same code and visual language: device discovery card, 4-digit PIN entry, three quality cards, and a casting dashboard (timer, resolution, bitrate, audio, latency, link health). While casting on the projector, press OK on the remote to open a control sheet (focus highlight, defaults to “Dismiss”).
 
-<p align="center">
-  <img src="docs/images/remote-card.png" width="360" alt="Floating remote card with physical-remote layout">
-  <br><sub>Floating remote card (v0.11.4 real-device screenshot, layout unchanged in v0.11.5): opened from the right-edge floating button, docked bottom-right at ~62% of screen width. Replicates the physical remote — power / source, round D-pad with OK, back / menu, volume rocker, home / mute, F+ / F− focus, and a bottom row of “Cast screen / Focus / Settings”. Press and hold any non-button area (text or blank space) to drag the card (6dp threshold).</sub>
-</p>
+<table align="center">
+  <tr>
+    <td align="center"><img src="docs/images/remote-fab.png" width="280" alt="Floating remote button on the sender screen"><br><sub>Sender screen · right-edge “Remote” floating button</sub></td>
+    <td align="center"><img src="docs/images/remote-fab-open.png" width="280" alt="Opened remote card overlaid on the phone UI"><br><sub>Opened · card overlaid on the phone UI</sub></td>
+  </tr>
+</table>
+
+<p align="center"><sub>v0.11.4 real-device screenshots (layout unchanged in v0.11.5; IP / device name / PIN sanitized): the card docks bottom-right at ~62% of screen width and replicates the physical remote — power / source, round D-pad with OK, back / menu, volume rocker, home / mute, F+ / F− focus, and a bottom row of “Cast screen / Focus / Settings”. Press and hold any non-button area (text or blank space) to drag the card (6dp threshold).</sub></p>
 
 ## Features
 
