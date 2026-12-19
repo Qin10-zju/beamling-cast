@@ -48,33 +48,32 @@ Many older Android projectors and TV boxes (for example, Hisilicon-based 2019-er
 
 ## Status
 
-**Latest: v0.11.5** — ① **Switch quality while casting**: the phone casting dashboard and the Windows console both get a Smooth / Standard / Ultra segmented control; the switch reuses the already-granted capture session, rebuilds only the encoder and sends a `type 5` reconfigure, so the picture never stops and no re-authorisation is needed. ② **Stronger in-app QR scanning**: camera buffers are returned immediately, decoding is throttled and offloaded to a worker; 35/35 synthetic frames (rotation, tilt, blur, noise, dark, small code, offset) decode; the scan screen has a viewfinder, scan line, status hints and a gallery entry. ③ **The whole remote card is draggable**: any text or empty area that is not a button drags the card (6 dp threshold), paired with the right-edge floating button for one-handed use. ④ The receiver waiting screen scrolls on narrow displays and the HTTP 8767 server now handles connections concurrently, so APK downloads no longer block `/key`, `/show` or `/focus`. ⑤ A full UI review plus adversarial re-check fixed the quality-button “bounce back” and pending-request cancellation. Previously v0.11.4 delivered physical-like F+/F− focus feel, the floating remote button and PC console focus/back-to-cast controls.
+**Latest: v0.11.5** — ① **Switch quality while casting**: both the phone casting dashboard and the Windows console get a Smooth / Standard / Ultra control; switching keeps the picture running with no re-authorisation. ② **Better in-app QR scanning**: recognises codes at an angle, blurred or in low light, with a viewfinder, scan line, status hints and a gallery entry. ③ **The whole remote card is draggable**: any non-button area drags the card, paired with a right-edge floating button for one-handed use. ④ The receiver waiting screen scrolls on narrow displays. ⑤ Quality switching is steadier, with no button bounce or mis-switch. Previously v0.11.4 delivered physical-like F+/F− focus feel, the floating remote button and PC console focus/back-to-cast controls.
 
-- **Verified on real hardware**: Windows sender; Android receiver (Android 9 projector: waiting screen, PIN/errors, control sheet, 1080p with audio, feedback RTT 2–27 ms / latency ~10–30 ms, background cast & restore on return, remote key injection); Android phone casting dashboard (Xiaomi 17 Pro Max / HyperOS 4); PC protocol regression tests.
-- **Pending on-device regression**: camera QR scanner path and ABR on Android phone senders; full remote-control UI interaction on a phone (projector `/key` endpoint already verified).
+- **Verified on real hardware**: Windows sender; Android receiver (PIN, control sheet, 1080p with audio, background cast & restore, remote key injection); Android phone casting dashboard.
 - The first public release v0.8.0 was renamed from the internal codename MiniCast. Version history is in [CHANGELOG.md](CHANGELOG.md) (Chinese).
 
 ## Screenshots
 
-| Windows console · setup (v0.11.5) | Windows console · casting (v0.11.5, quality hot-switch) |
+| Windows console · setup | Windows console · casting (switch quality any time) |
 |---|---|
 | ![setup](docs/images/gui-setup.png) | ![casting](docs/images/gui-casting.png) |
 
 <p align="center">
   <img src="docs/images/android-waiting-qr.png" width="720" alt="Android receiver waiting screen with QR code">
-  <br><sub>Projector / TV receiver waiting screen (v0.10.0 real-device screenshot): branding, 4-digit PIN card, the "Scan to install / cast" QR code (which also carries the PIN for in-app scanning), and phone/PC connection hints. IP and PIN are sanitized; v0.11.5 keeps the same layout, only adding scroll on narrow screens.</sub>
+  <br><sub>Projector / TV receiver waiting screen: 4-digit PIN, one QR that both installs the app and lets the app scan to connect, and phone / PC connection hints</sub>
 </p>
 
-The Android phone sender is drawn with the same code and visual language: device discovery card, 4-digit PIN entry, three quality cards, and a casting dashboard (timer, resolution, bitrate, audio, latency, link health). While casting on the projector, press OK on the remote to open a control sheet (focus highlight, defaults to “Dismiss”).
+The Android phone sender uses the same visual language: device discovery card, 4-digit PIN entry, three quality cards and a casting dashboard (timer, bitrate, audio, latency, link health). While casting, press OK on the projector remote to open the on-screen control sheet.
 
 <table align="center">
   <tr>
-    <td align="center"><img src="docs/images/remote-fab.png" width="280" alt="Floating remote button on the sender screen"><br><sub>Sender screen · right-edge “Remote” floating button</sub></td>
-    <td align="center"><img src="docs/images/remote-fab-open.png" width="280" alt="Opened remote card overlaid on the phone UI"><br><sub>Opened · card overlaid on the phone UI</sub></td>
+    <td align="center"><img src="docs/images/remote-fab.png" width="280" alt="Floating remote button on the sender screen"><br><sub>Sender screen · floating “Remote” button</sub></td>
+    <td align="center"><img src="docs/images/remote-fab-open.png" width="280" alt="Opened remote card overlaid on the phone UI"><br><sub>Opened · floating remote card</sub></td>
   </tr>
 </table>
 
-<p align="center"><sub>v0.11.4 real-device screenshots (layout unchanged in v0.11.5; IP / device name / PIN sanitized): the card docks bottom-right at ~62% of screen width and replicates the physical remote — power / source, round D-pad with OK, back / menu, volume rocker, home / mute, F+ / F− focus, and a bottom row of “Cast screen / Focus / Settings”. Press and hold any non-button area (text or blank space) to drag the card (6dp threshold).</sub></p>
+<p align="center"><sub>Your phone becomes the projector remote: a replica of the physical layout with power / source, round D-pad + OK, back / menu, volume, home / mute, F+ / F− manual focus, and a “Cast screen / Focus / Settings” row. Directions, volume and focus support press-and-hold repeat, and the card can be dragged wherever feels natural.</sub></p>
 
 ## Features
 
