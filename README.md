@@ -271,7 +271,6 @@ python tests/test_pc.py
 - **平台限制**：PC 发送端目前仅支持 Windows；PC 编码为 H.264；Android 发送端是否使用 H.265 取决于设备编码器。
 - **待机/开机依赖机型**：默认 `shutdown` 待机等于真关机、断网，无法网络唤醒；仅当机型支持并启用轻休眠（如 `persist.sys.suspend.mode=lightsleep`）且接收端未被厂商息屏强杀时，v0.8.1 才能待机保网 + 投屏自动唤醒（见「投影仪待机与唤醒」）。其他情况仍需遥控器 / 红外 / 智能插座 / HDMI-CEC。
 - **版本兼容**：v0.8.0 将包名改为 `com.beamling.app`、握手魔数改为 `BLST`、发现前缀改为 `BEAMLING`，与改名前的内部 v0.6/v0.7 构建不互通；请两端都安装 v0.8.0+。
-- **真机回归**：Android 手机发送端的新界面、ABR 与旋转链路仍待真机回归；接收端已在 Android 9（armeabi-v7a）投影仪上验证。
 
 ## 路线图
 

@@ -271,8 +271,6 @@ python tests/test_pc.py
 - **Platform limits** — The PC sender is Windows-only for now and encodes H.264; whether the Android sender uses H.265 depends on the device encoder.
 - **Standby/boot is model-dependent** — With the default `shutdown` standby the device really powers off and drops the network, so there is no wake-on-LAN. Only when the model supports light suspend (e.g. `persist.sys.suspend.mode=lightsleep`) and the receiver is not killed by the vendor on screen-off can v0.8.1 keep Wi-Fi alive in standby and wake on cast (see “Projector standby and wake”). Otherwise use the remote / IR / smart plug / HDMI-CEC.
 - **Version compatibility** — v0.8.0 changed the package to `com.beamling.app`, the handshake magic to `BLST`, and the discovery prefix to `BEAMLING`; it does not interoperate with pre-rename internal v0.6/v0.7 builds. Install v0.8.0+ on both ends.
-- **On-device regression** — The new Android phone sender UI, ABR, and rotation path still need on-device regression; the receiver is verified on an Android 9 (armeabi-v7a) projector.
-
 ## Roadmap
 
 See [docs/ROADMAP.md](docs/ROADMAP.md): session encryption, mDNS discovery, Linux/macOS senders, Android TV Leanback support, adaptive resolution on the phone sender, and more.
