@@ -1,9 +1,6 @@
 <p align="center">
-  <img src="docs/images/icon-512.png" width="96" alt="Beamling icon">
+  <img src="docs/images/banner.png" alt="Beamling · Open-source LAN screen casting &amp; mirroring">
 </p>
-
-<h1 align="center">Beamling · Open-source LAN screen casting<br>
-<sub>局域网无线投屏</sub></h1>
 
 <p align="center">
   <a href="README.md">简体中文</a> · <a href="README.en.md"><b>English</b></a>
@@ -59,13 +56,13 @@ Many older Android projectors and TV boxes (for example, Hisilicon-based 2019-er
 
 ## Screenshots
 
-| Windows console · setup | Windows console · casting |
+| Windows console · setup (v0.11.5) | Windows console · casting (v0.11.5, quality hot-switch) |
 |---|---|
 | ![setup](docs/images/gui-setup.png) | ![casting](docs/images/gui-casting.png) |
 
 <p align="center">
   <img src="docs/images/android-waiting-qr.png" width="720" alt="Android receiver waiting screen with QR code">
-  <br><sub>Projector / TV receiver waiting screen (v0.10.0): branding, 4-digit PIN card, the "Scan to install / cast" QR code (which also carries the PIN for in-app scanning), and phone/PC connection hints. Real-device screenshot; IP and PIN are sanitized.</sub>
+  <br><sub>Projector / TV receiver waiting screen (v0.10.0 real-device screenshot): branding, 4-digit PIN card, the "Scan to install / cast" QR code (which also carries the PIN for in-app scanning), and phone/PC connection hints. IP and PIN are sanitized; v0.11.5 keeps the same layout, only adding scroll on narrow screens.</sub>
 </p>
 
 The Android phone sender is drawn with the same code and visual language: device discovery card, 4-digit PIN entry, three quality cards, and a casting dashboard (timer, resolution, bitrate, audio, latency, link health). While casting on the projector, press OK on the remote to open a control sheet (focus highlight, defaults to “Dismiss”).

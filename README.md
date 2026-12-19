@@ -1,9 +1,6 @@
 <p align="center">
-  <img src="docs/images/icon-512.png" width="96" alt="Beamling icon">
+  <img src="docs/images/banner.png" alt="Beamling · 开源局域网无线投屏 / Open-source LAN screen casting &amp; mirroring">
 </p>
-
-<h1 align="center">Beamling · 开源局域网无线投屏<br>
-<sub>Open-source LAN screen casting &amp; mirroring</sub></h1>
 
 <p align="center">
   <a href="README.md"><b>简体中文</b></a> · <a href="README.en.md">English</a>
@@ -59,13 +56,13 @@
 
 ## 界面预览
 
-| Windows 控制台 · 设置 | Windows 控制台 · 投屏中 |
+| Windows 控制台 · 设置（v0.11.5） | Windows 控制台 · 投屏中（v0.11.5，画质可热切换） |
 |---|---|
 | ![setup](docs/images/gui-setup.png) | ![casting](docs/images/gui-casting.png) |
 
 <p align="center">
   <img src="docs/images/android-waiting-qr.png" width="720" alt="Android receiver waiting screen with QR code">
-  <br><sub>投影仪 / 电视接收端等待页（v0.10.0）：品牌、4 位投屏码牌、「扫码安装 / 投屏」二维码（同时含投屏码，App 内扫码直接连接）、手机/电脑双端指引（实机截图，IP 与投屏码已脱敏）</sub>
+  <br><sub>投影仪 / 电视接收端等待页（v0.10.0 实机截图）：品牌、4 位投屏码牌、「扫码安装 / 投屏」二维码（同时含投屏码，App 内扫码直接连接）、手机/电脑双端指引（IP 与投屏码已脱敏；v0.11.5 沿用同款布局，仅窄屏可滚动）</sub>
 </p>
 
 Android 手机发送端采用同一套代码绘制视觉：设备发现卡片、4 格投屏码、三档画质卡、投屏仪表盘（计时/画面/码率/声音/延迟 + 链路健康）；投影仪投屏中可按遥控器 OK 呼出控制面板（焦点高亮，默认停在「收起」）。
