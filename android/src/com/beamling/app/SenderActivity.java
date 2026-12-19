@@ -69,6 +69,8 @@ public class SenderActivity extends Activity {
     private static final int REQ_NOTIF = 102;
     private static final int REQ_SCAN = 103;
     private static final int REQ_CAMERA = 104;
+    /** v0.13.0：启动时申请通知权限（用于后台快捷卡片），与 startCast 的 REQ_NOTIF 流程分开 */
+    private static final int REQ_NOTIF_CARD = 105;
     static final int DISCOVERY_PORT = 8766;
 
     private static final String[] Q_NAMES = {"流畅", "标准", "超清"};
@@ -134,7 +136,11 @@ public class SenderActivity extends Activity {
     private boolean askedNotif = false, askedAudio = false;
     private boolean audioDenied = false;
     private boolean updateBusy = false, pendingUpdate = false;
+    /** v0.13.0：跳转到 App 内其它页面（扫码/切换角色）时 onStop 不算「退到后台」，不显示快捷卡片；回到本页 onStart 清掉 */
+    private boolean suppressIdleCard = false;
     private Handler handler = new Handler(Looper.getMainLooper());
+    /** v0.13.0：发送页是否可见（onStart/onStop 维护）；CastService 停止时据此决定是否补发后台快捷卡片 */
+    static volatile boolean uiVisible = false;
     private ScrollView scroll;
     private LinearLayout headerTitle;
     private TextView remoteFab;
@@ -204,6 +210,8 @@ public class SenderActivity extends Activity {
             if (!onWifi()) showBanner("未连接 WiFi：请先连接投影仪所在的同一 WiFi", false);
             startDiscovery();
         }
+        maybeAskNotifForQuickCard();
+        handleEntryIntent(getIntent());
     }
 
     // ================= v0.11.4：右侧贴边可上下拖动的悬浮「遥控」按钮（右手拇指区） =================
@@ -565,8 +573,10 @@ public class SenderActivity extends Activity {
                 try {
                     Intent it = new Intent(SenderActivity.this, MainActivity.class);
                     it.putExtra("role_chooser", true);
+                    suppressIdleCard = true;
                     startActivity(it);
                 } catch (Exception e) {
+                    suppressIdleCard = false;
                     showBanner("无法打开角色切换：" + e.getMessage(), true);
                 }
             }
@@ -1221,6 +1231,11 @@ public class SenderActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQ_NOTIF_CARD) {
+            boolean granted = grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED;
+            if (!granted) showBanner("未允许通知：切到后台后不会显示 Beamling 快捷卡片（可到系统设置中开启）", false);
+            return;
+        }
         if (requestCode == REQ_CAMERA) {
             if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
                 openScanner();
@@ -1287,6 +1302,32 @@ public class SenderActivity extends Activity {
         showSetupUi();
         startBtn.setText("开始投屏");
         showBanner("已停止投屏", false);
+    }
+
+    // ================= v0.13.0：通知栏快捷卡片（后台待命卡片 + 打开遥控器） =================
+    /** 首次启动时申请一次通知权限（Android 13+）：未开始的投屏也能在后台常驻快捷卡片 */
+    private void maybeAskNotifForQuickCard() {
+        try {
+            if (Build.VERSION.SDK_INT >= 33
+                    && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED
+                    && !prefs.getBoolean("quick_notif_asked", false)) {
+                prefs.edit().putBoolean("quick_notif_asked", true).apply();
+                requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, REQ_NOTIF_CARD);
+            }
+        } catch (Throwable ignore) { }
+    }
+
+    /** 处理通知栏入口 intent（冷启动 onCreate 与 onNewIntent 共用）：带 open_remote 则回到页面后自动弹遥控面板 */
+    private void handleEntryIntent(Intent it) {
+        if (it == null || !it.getBooleanExtra(SenderNotify.EXTRA_OPEN_REMOTE, false)) return;
+        it.removeExtra(SenderNotify.EXTRA_OPEN_REMOTE); // 消费掉，避免页面重建时重复弹面板
+        if (remoteFab == null) return;
+        remoteFab.post(new Runnable() {
+            @Override public void run() {
+                if (isFinishing() || isDestroyed()) return;
+                openRemote();
+            }
+        });
     }
 
     // ================= v0.11.0：遥控器入口 + 链路详情 =================
@@ -1371,6 +1412,29 @@ public class SenderActivity extends Activity {
     protected void onPause() {
         handler.removeCallbacks(ticker);
         super.onPause();
+    }
+
+    // v0.13.0：发送页可见时撤掉后台快捷卡片；退到后台且未在投屏时发常驻卡片（点击回应用 / 打开遥控器）
+    @Override
+    protected void onStart() {
+        super.onStart();
+        uiVisible = true;
+        suppressIdleCard = false;
+        SenderNotify.hideIdle(this);
+    }
+
+    @Override
+    protected void onStop() {
+        uiVisible = false;
+        if (!CastService.active && !requesting && !suppressIdleCard) SenderNotify.showIdle(this);
+        super.onStop();
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleEntryIntent(intent);
     }
 
     // ================= 自更新（投影仪 8767） =================
@@ -1535,8 +1599,10 @@ public class SenderActivity extends Activity {
 
     private void openScanner() {
         try {
+            suppressIdleCard = true;
             startActivityForResult(new Intent(this, ScanActivity.class), REQ_SCAN);
         } catch (Exception e) {
+            suppressIdleCard = false;
             showBanner("无法打开相机扫码：" + e.getMessage(), true);
         }
     }

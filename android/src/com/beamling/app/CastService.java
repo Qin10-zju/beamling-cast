@@ -246,8 +246,9 @@ public class CastService extends Service {
     private void startForegroundCompat() {
         int flags = android.app.PendingIntent.FLAG_UPDATE_CURRENT;
         if (Build.VERSION.SDK_INT >= 23) flags |= android.app.PendingIntent.FLAG_IMMUTABLE;
-        android.app.PendingIntent open = android.app.PendingIntent.getActivity(this, 0,
-                new Intent(this, SenderActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), flags);
+        // v0.13.0：投屏通知由前台服务接管（点击回发送页），后台待命卡片撤掉；通知增加「遥控」动作
+        SenderNotify.hideIdle(this);
+        android.app.PendingIntent open = SenderNotify.openAppPI(this);
         android.app.PendingIntent stop = android.app.PendingIntent.getService(this, 1,
                 new Intent(this, CastService.class).setAction(ACTION_STOP), flags);
         android.app.PendingIntent mute = android.app.PendingIntent.getService(this, 2,
@@ -268,6 +269,8 @@ public class CastService extends Service {
                 .setSmallIcon(R.drawable.ic_stat_cast)
                 .setOngoing(true)
                 .setContentIntent(open)
+                .addAction(new Notification.Action.Builder(
+                        android.R.drawable.ic_dialog_dialer, "遥控", SenderNotify.openRemotePI(this)).build())
                 .addAction(new Notification.Action.Builder(
                         android.R.drawable.ic_lock_silent_mode, muted ? "取消静音" : "静音", mute).build())
                 .addAction(new Notification.Action.Builder(
@@ -992,6 +995,8 @@ public class CastService extends Service {
         running = false;
         closeSocket(sock);
         cleanup(runGen);
+        // v0.13.0：投屏结束（如从通知栏点「停止投屏」）时 App 在后台 → 切回后台待命快捷卡片
+        if (!SenderActivity.uiVisible) SenderNotify.showIdle(this);
         super.onDestroy();
     }
 }
