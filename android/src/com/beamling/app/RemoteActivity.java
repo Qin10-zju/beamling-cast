@@ -80,12 +80,12 @@ public class RemoteActivity extends Activity {
     private LinearLayout card;
     private FrameLayout rootView;
     private int statusBarH, navBarH;
-    private static final String HINT_DEFAULT = "点按发送 · 方向/音量长按连发 · 空白处拖动 · 点面板外收起";
+    /** 操作反馈行（如「已发送：音量+」/错误提示），空闲时隐藏不占位；v0.11.8 起不再显示常驻操作说明 */
     private final Runnable clearStatus = new Runnable() {
         @Override public void run() {
             if (status != null) {
-                status.setTextColor(0xFF8FB2F5);
-                status.setText(HINT_DEFAULT);
+                status.setText("");
+                status.setVisibility(View.GONE);
             }
         }
     };
@@ -174,9 +174,10 @@ public class RemoteActivity extends Activity {
         card.addView(header, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 32)));
 
-        status = Ui.text(this, HINT_DEFAULT, 10.5f, 0xFF8FB2F5, Ui.W_REG);
+        status = Ui.text(this, "", 10.5f, 0xFF8FB2F5, Ui.W_REG);
         status.setMaxLines(2);
         status.setPadding(Ui.dp(this, 4), Ui.dp(this, 2), Ui.dp(this, 4), Ui.dp(this, 2));
+        status.setVisibility(View.GONE);
         card.addView(status);
 
         int innerW = cardW - 2 * dp10;
@@ -561,6 +562,7 @@ public class RemoteActivity extends Activity {
         ui.post(new Runnable() {
             @Override public void run() {
                 if (status == null) return;
+                status.setVisibility(View.VISIBLE);
                 status.setText(msg);
                 status.setTextColor(error ? 0xFFFCA5A5 : 0xFF9DBBFF);
                 ui.removeCallbacks(clearStatus);
