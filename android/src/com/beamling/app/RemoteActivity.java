@@ -78,8 +78,9 @@ public class RemoteActivity extends Activity {
     private final ExecutorService pool = Executors.newSingleThreadExecutor();
     private TextView status;
     private LinearLayout card;
+    private FrameLayout rootView;
     private int statusBarH, navBarH;
-    private static final String HINT_DEFAULT = "点按发送 · 方向/音量长按连发 · 空白处拖动";
+    private static final String HINT_DEFAULT = "点按发送 · 方向/音量长按连发 · 空白处拖动 · 点面板外收起";
     private final Runnable clearStatus = new Runnable() {
         @Override public void run() {
             if (status != null) {
@@ -121,26 +122,34 @@ public class RemoteActivity extends Activity {
         cardW = Math.max(cardW, Math.min(Ui.dp(this, 196), screenW - Ui.dp(this, 16)));
         if (cardW > screenW - Ui.dp(this, 16)) cardW = screenW - Ui.dp(this, 16);
 
-        // 透明悬浮窗：初始贴右下角（上方留出导航栏空间）；拖动时仍用 BOTTOM|END 的 x(距右)/y(距底) 偏移
+        // v0.11.7：透明全屏承托，点卡片以外的任意位置自动收起。
+        // 窗口铺满全屏（背景透明）→ 卡片外的点击落到 root 上被它消费并 finish()（模态窗口，不会穿透到下面的发送页）；
+        // 卡片仍是 62% 屏宽的悬浮块，初始贴右下角，用 BOTTOM|END + rightMargin/bottomMargin 定位（拖动改这两个 margin）。
         WindowManager.LayoutParams wlp = win.getAttributes();
-        wlp.width = cardW;
-        wlp.height = WindowManager.LayoutParams.WRAP_CONTENT;
-        wlp.gravity = Gravity.BOTTOM | Gravity.END;
-        wlp.x = dp10;
-        wlp.y = Math.max(navBarH + Ui.dp(this, 6), Ui.dp(this, 72));
+        wlp.width = WindowManager.LayoutParams.MATCH_PARENT;
+        wlp.height = WindowManager.LayoutParams.MATCH_PARENT;
         win.setAttributes(wlp);
 
         FrameLayout root = new FrameLayout(this);
         root.setClipChildren(false);
         root.setClipToPadding(false);
+        rootView = root;
+        root.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { finish(); } // 点卡片以外的空白 → 收起面板
+        });
 
         card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setBackground(Ui.gradientV(this, 0xFF262C37, 0xFF11141A, 20, 1.3f, 0xFF3F4859));
         card.setPadding(dp10, Ui.dp(this, 8), dp10, dp10);
         card.setElevation(Ui.dp(this, 8));
-        root.addView(card, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        FrameLayout.LayoutParams cardLp = new FrameLayout.LayoutParams(cardW,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        cardLp.gravity = Gravity.BOTTOM | Gravity.END;
+        cardLp.rightMargin = dp10;
+        // 原窗口坐标是「距屏幕底」的偏移，root 的底边已在导航栏之上 → 扣掉 navBarH
+        cardLp.bottomMargin = Math.max(navBarH + Ui.dp(this, 6), Ui.dp(this, 72)) - navBarH;
+        root.addView(card, cardLp);
 
         // ---- 顶部拖动条 + 关闭（整张卡片空白/文字处都可拖动，按钮区域除外） ----
         LinearLayout header = Ui.row(this);
@@ -294,7 +303,7 @@ public class RemoteActivity extends Activity {
 
     /**
      * 整卡拖动：按住卡片任意非按钮区域（含标题、提示文字、空白）超过 6dp 即开始拖动；
-     * 基于 BOTTOM|END 的 x(距右)/y(距底) 偏移，夹在状态栏与导航栏安全区内。
+     * 改卡片在 root 里的 BOTTOM|END margin（距右/距底），夹在全屏 root 的四边安全区内。
      */
     private void attachDrag(final View target) {
         target.setOnTouchListener(new View.OnTouchListener() {
@@ -305,11 +314,11 @@ public class RemoteActivity extends Activity {
             @Override public boolean onTouch(View v, MotionEvent e) {
                 int a = e.getActionMasked();
                 if (a == MotionEvent.ACTION_DOWN) {
-                    WindowManager.LayoutParams lp = getWindow().getAttributes();
+                    FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) card.getLayoutParams();
                     downRawX = e.getRawX();
                     downRawY = e.getRawY();
-                    startOffRight = lp.x;
-                    startOffBottom = lp.y;
+                    startOffRight = lp.rightMargin;
+                    startOffBottom = lp.bottomMargin;
                     dragging = false;
                     return true;
                 }
@@ -321,18 +330,19 @@ public class RemoteActivity extends Activity {
                         dragging = true;
                         if (card != null) card.setAlpha(0.9f);
                     }
-                    WindowManager.LayoutParams lp = getWindow().getAttributes();
+                    FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) card.getLayoutParams();
+                    int rw = rootView != null && rootView.getWidth() > 0 ? rootView.getWidth() : screenW;
+                    int rh = rootView != null && rootView.getHeight() > 0 ? rootView.getHeight() : screenH;
                     int dx = Math.round(dxF);
                     int dy = Math.round(dyF);
-                    int maxRight = Math.max(0, screenW - cardW);
-                    int topSafe = statusBarH + Ui.dp(RemoteActivity.this, 6);
-                    int bottomSafe = navBarH + Ui.dp(RemoteActivity.this, 6);
+                    int safe = Ui.dp(RemoteActivity.this, 6);
+                    int maxRight = Math.max(0, rw - cardW);
                     int estH = cardH > 0 ? cardH : Ui.dp(RemoteActivity.this, 460);
-                    int maxBottom = Math.max(bottomSafe, screenH - topSafe - estH);
+                    int maxBottom = Math.max(safe, rh - safe - estH);
                     lp.gravity = Gravity.BOTTOM | Gravity.END;
-                    lp.x = Math.max(0, Math.min(maxRight, startOffRight - dx));
-                    lp.y = Math.max(bottomSafe, Math.min(maxBottom, startOffBottom - dy));
-                    getWindow().setAttributes(lp);
+                    lp.rightMargin = Math.max(0, Math.min(maxRight, startOffRight - dx));
+                    lp.bottomMargin = Math.max(safe, Math.min(maxBottom, startOffBottom - dy));
+                    card.setLayoutParams(lp);
                     return true;
                 }
                 if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) {
