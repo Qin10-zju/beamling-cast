@@ -85,6 +85,11 @@ public class ReceiverActivity extends Activity {
     /** 当前实例，供待机唤醒时拉回前台（进程由 ReceiverService 前台服务保活） */
     private static volatile ReceiverActivity inst;
 
+    /** 接收界面是否存活（ReceiverService 看门狗据此判断是否需要重新拉起接收端，v0.12.0） */
+    static boolean isAlive() {
+        return inst != null;
+    }
+
     private SurfaceView surfaceView;
     private LinearLayout waitingPanel, topBar, ctrlPanel, waitError;
     /** 等待页容器：宽屏直接居中 waitingPanel，窄屏用 ScrollView 包住避免小屏溢出 */
@@ -707,6 +712,13 @@ public class ReceiverActivity extends Activity {
             return true;
         }
         return super.onKeyDown(keyCode, event);
+    }
+
+    @Override
+    public void onBackPressed() {
+        // v0.12.0：返回键不再退出接收端（退出会关闭 8765/8766/8767 监听）。
+        // 收起到后台继续待命：前台服务 + 看门狗保活，投屏到达仍会自动拉回前台。
+        try { moveTaskToBack(true); } catch (Exception ignore) { }
     }
 
     private void toggleCtrl() {
@@ -2172,7 +2184,7 @@ public class ReceiverActivity extends Activity {
     protected void onDestroy() {
         running = false;
         if (inst == this) inst = null;
-        ReceiverService.stop(this);
+        // v0.12.0：不在这里 stopService —— 接收端要常驻后台；界面被销毁/清任务后由 ReceiverService 看门狗自动重新拉起
         if (pulseAnim1 != null) pulseAnim1.cancel();
         if (pulseAnim2 != null) pulseAnim2.cancel();
         try { if (clientSocket != null) clientSocket.close(); } catch (Exception ignore) { }

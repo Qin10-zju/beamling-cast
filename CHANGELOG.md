@@ -2,6 +2,13 @@
 
 All notable changes to Beamling are documented here.
 
+## v0.12.0 — 接收端常驻加固：后台自动拉起、返回键不退出、开机自启（2026-12-20）
+
+- **问题**：接收端的网络监听（TCP 8765 / UDP 8766 / HTTP 8767）都跑在接收界面 `ReceiverActivity` 里；一旦界面被系统或厂商清理（清任务、回收 Activity）或返回键退出，监听随之关闭——进程还活着、通知还在，但手机搜不到设备、遥控也连不上，必须到投影仪上手动重新打开 App。
+- **实现**：① `ReceiverActivity` 返回键改为 `moveTaskToBack(true)` 收起到后台继续待命，不再退出关闭监听；`onDestroy()` 不再调用 `ReceiverService.stop()`。② `ReceiverService` 兼作看门狗：`onTaskRemoved`（任务被划掉）后立即尝试拉起，另有一条 1 秒巡检线程兜底——发现 `ReceiverActivity` 已不存在且屏幕处于可交互状态时自动重新拉起；两次拉起请求间隔至少 4 秒防抖，息屏/待机时不拉起（避免意外点亮屏幕）。拉起优先经本机辅助进程（`127.0.0.1:8768` 发送 `LAUNCH pin=<投屏码>`，走系统 `am start`，不受后台启动 Activity 限制），不可用时退回普通 `startActivity`。`START_STICKY` 保证服务被系统杀掉后重建，看门狗继续工作。③ 新增 `BootReceiver`：开机（`BOOT_COMPLETED` / `QUICKBOOT_POWERON`）与应用更新（`MY_PACKAGE_REPLACED`）后自动启动常驻服务，再由看门狗拉起接收界面；manifest 增加 `RECEIVE_BOOT_COMPLETED` 权限与 `ReceiverService` 的 `stopWithTask="false"`。
+- 版本：v0.12.0 / versionCode 38；协议帧不变。
+- 验证：接收端实机（Android 9）——重启后无需手动打开即自动进入接收界面且 `/version`、UDP 发现正常；按返回键收起到后台后端口仍在线；清掉任务后约 0.3 秒经辅助进程自动拉回前台；`kill -9` 进程后服务重建并在约 1 秒内自动拉起接收界面；HOME 切后台/其它应用在前台时不抢焦点、端口保持在线。私有与公开仓 Android 构建成功。
+
 ## v0.11.9 — 单应用共享：窗口/小窗尺寸变化时自适应输出比例（2026-12-20）
 
 - **共享单个应用 + 悬浮小窗**：适配 Android 14（API 34）的 app screen sharing。`CastService` 现在实现 `MediaProjection.Callback.onCapturedContentResize(w, h)` 与 `onCapturedContentVisibilityChanged(visible)`：开启「共享单个应用」后，被共享的 App 旋转、进入悬浮小窗、拖动缩放小窗时，系统会回调被捕获内容的实际像素尺寸；发送端以它为准重建编码器（`VirtualDisplay.resize` + `setSurface`），并经既有 `type 5` 重配置让接收端按新比例重排画面——不再把内容 letterbox 进旧的主屏竖屏画布。连续回调做 250ms 防抖；收到回调后输出尺寸不再跟随主屏方向。Android 14 以下系统行为不变。

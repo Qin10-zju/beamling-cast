@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.beamling.app"
-    android:versionCode="37"
-    android:versionName="0.11.9">
+    android:versionCode="38"
+    android:versionName="0.12.0">
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
@@ -18,6 +18,7 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <application
         android:label="Beamling"
@@ -62,10 +63,24 @@
             android:exported="false"
             android:foregroundServiceType="mediaProjection" />
 
-        <!-- 接收端常驻前台服务：待机（轻休眠）时保活进程/Wi-Fi，收到投屏自动点亮屏幕 -->
+        <!-- 接收端常驻前台服务：待机（轻休眠）时保活进程/Wi-Fi，收到投屏自动点亮屏幕；
+             v0.12.0 起兼看门狗：接收界面被清掉时自动重新拉起（onTaskRemoved + 1s 巡检） -->
         <service
             android:name=".ReceiverService"
-            android:exported="false" />
+            android:exported="false"
+            android:stopWithTask="false" />
+
+        <!-- v0.12.0：开机 / 应用更新后自动拉起接收端常驻服务 -->
+        <receiver
+            android:name=".BootReceiver"
+            android:exported="true"
+            android:enabled="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
 
         <service
             android:name=".CastTileService"
