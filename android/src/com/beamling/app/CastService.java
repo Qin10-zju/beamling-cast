@@ -91,6 +91,17 @@ public class CastService extends Service {
     private volatile VirtualDisplay vdisplay;
     private volatile boolean rotatePending = false;
 
+    // ---- Android 14+（API 34）单应用共享：被捕获内容的实际尺寸/可见性（MediaProjection.Callback 回调）----
+    /** 窗口/小窗尺寸变化可能连发多次回调，稳定这么久之后才重建编码器（防抖） */
+    private static final long CONTENT_RESIZE_SETTLE_MS = 250;
+    /** 收到过 onCapturedContentResize 后为 true：此后输出尺寸以 contentW×contentH 为准，不再看主屏方向 */
+    private volatile boolean contentKnown = false;
+    private volatile int contentW = 0, contentH = 0;
+    private volatile boolean contentPending = false;
+    private volatile long contentResizeAt = 0L;
+    /** 被共享窗口当前是否可见（单应用被完全遮住/收起时为 false）；供 UI/调试用 */
+    static volatile boolean capturedVisible = true;
+
     private final Object ioLock = new Object();
 
     // ABR 状态
@@ -178,6 +189,11 @@ public class CastService extends Service {
         stopping = false;
         running = true;
         rotatePending = false;
+        contentKnown = false;
+        contentW = 0;
+        contentH = 0;
+        contentPending = false;
+        capturedVisible = true;
         pendingQuality = -1;
         curQuality = quality;
         lastError = null;
@@ -314,6 +330,26 @@ public class CastService extends Service {
                         stopSelf();
                     }
                 }
+
+                // Android 14+：单应用共享/窗口模式变化（旋转、进悬浮小窗、拉大小窗）时，系统告知被捕获内容的
+                // 实际像素尺寸。必须以它为准调整 VirtualDisplay/编码器尺寸，否则画面会被 letterbox 进旧的
+                // 主屏（竖屏）画布——这就是「共享单个应用+小窗播放时投影仪仍是竖屏」的原因。
+                @Override
+                public void onCapturedContentResize(int width, int height) {
+                    if (!alive(gen) || width <= 0 || height <= 0) return;
+                    contentW = width;
+                    contentH = height;
+                    contentKnown = true;
+                    contentPending = true;
+                    contentResizeAt = android.os.SystemClock.uptimeMillis();
+                }
+
+                // Android 14+：被共享窗口被完全遮住/收起时 isVisible=false（可选提示，不影响采集循环）
+                @Override
+                public void onCapturedContentVisibilityChanged(boolean isVisible) {
+                    if (capturedVisible != isVisible) Log.i(TAG, "captured content visible=" + isVisible);
+                    capturedVisible = isVisible;
+                }
             }, null);
 
             // ---- 画质档位：0=流畅 1=标准 2=超清（投屏中可通过 requestQuality 热切换）----
@@ -400,8 +436,11 @@ public class CastService extends Service {
                 }
 
                 while (alive(gen)) {
-                    if (rotatePending || pendingQuality >= 0) {
+                    boolean resizeDue = contentPending
+                            && (android.os.SystemClock.uptimeMillis() - contentResizeAt) >= CONTENT_RESIZE_SETTLE_MS;
+                    if (rotatePending || pendingQuality >= 0 || resizeDue) {
                         rotatePending = false;
+                        if (resizeDue) contentPending = false;
                         boolean qualityChanged = false;
                         int reqQ = pendingQuality;
                         pendingQuality = -1;
@@ -851,23 +890,29 @@ public class CastService extends Service {
         }
     }
 
-    /** 按当前显示方向计算输出尺寸：长边不超过 maxW（竖屏高≤maxW），取偶数 */
+    /** 按当前被捕获内容计算输出尺寸：优先用 Android 14+ onCapturedContentResize 回调的内容尺寸（单应用共享/小窗），
+     *  否则按主屏显示方向；长边不超过 maxW，取偶数 */
     private int[] videoSize(int maxW) {
         int sw = 0, sh = 0;
-        try {
-            DisplayManager dmgr = (DisplayManager) getSystemService(Context.DISPLAY_SERVICE);
-            android.view.Display d = dmgr != null ? dmgr.getDisplay(android.view.Display.DEFAULT_DISPLAY) : null;
-            if (d != null) {
-                android.graphics.Point p = new android.graphics.Point();
-                d.getRealSize(p);
-                sw = p.x;
-                sh = p.y;
+        if (contentKnown && contentW > 0 && contentH > 0) {
+            sw = contentW;
+            sh = contentH;
+        } else {
+            try {
+                DisplayManager dmgr = (DisplayManager) getSystemService(Context.DISPLAY_SERVICE);
+                android.view.Display d = dmgr != null ? dmgr.getDisplay(android.view.Display.DEFAULT_DISPLAY) : null;
+                if (d != null) {
+                    android.graphics.Point p = new android.graphics.Point();
+                    d.getRealSize(p);
+                    sw = p.x;
+                    sh = p.y;
+                }
+            } catch (Throwable ignore) { }
+            if (sw <= 0 || sh <= 0) {
+                DisplayMetrics dmx = getResources().getDisplayMetrics();
+                sw = dmx.widthPixels > 0 ? dmx.widthPixels : 1080;
+                sh = dmx.heightPixels > 0 ? dmx.heightPixels : 1920;
             }
-        } catch (Throwable ignore) { }
-        if (sw <= 0 || sh <= 0) {
-            DisplayMetrics dmx = getResources().getDisplayMetrics();
-            sw = dmx.widthPixels > 0 ? dmx.widthPixels : 1080;
-            sh = dmx.heightPixels > 0 ? dmx.heightPixels : 1920;
         }
         int longEdge = Math.max(sw, sh);
         float scale = longEdge > maxW ? (float) maxW / longEdge : 1f;
@@ -936,6 +981,8 @@ public class CastService extends Service {
             pendingQuality = -1;
             curAudio = false; curHevc = false;
             curLatencyMs = -1; curRxQueue = 0; curFeedback = false;
+            contentKnown = false; contentW = 0; contentH = 0; contentPending = false;
+            capturedVisible = true;
         }
     }
 

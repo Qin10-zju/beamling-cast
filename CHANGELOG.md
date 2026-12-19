@@ -2,6 +2,12 @@
 
 All notable changes to Beamling are documented here.
 
+## v0.11.9 — 单应用共享：窗口/小窗尺寸变化时自适应输出比例（2026-12-20）
+
+- **共享单个应用 + 悬浮小窗**：适配 Android 14（API 34）的 app screen sharing。`CastService` 现在实现 `MediaProjection.Callback.onCapturedContentResize(w, h)` 与 `onCapturedContentVisibilityChanged(visible)`：开启「共享单个应用」后，被共享的 App 旋转、进入悬浮小窗、拖动缩放小窗时，系统会回调被捕获内容的实际像素尺寸；发送端以它为准重建编码器（`VirtualDisplay.resize` + `setSurface`），并经既有 `type 5` 重配置让接收端按新比例重排画面——不再把内容 letterbox 进旧的主屏竖屏画布。连续回调做 250ms 防抖；收到回调后输出尺寸不再跟随主屏方向。Android 14 以下系统行为不变。
+- 版本：v0.11.9 / versionCode 37；协议帧不变。
+- 说明：单应用共享依赖 Android 14 QPR2 及以上系统授权弹窗中的「共享单个应用」选项；需要在手机端安装 v0.11.9 后使用（手机端改动）。
+
 ## v0.11.8 — 遥控面板去掉常驻操作提示（2026-12-19）
 
 - **界面精简**：遥控卡片顶部不再常驻「点按发送 · 方向/音量长按连发 · 空白处拖动 · 点面板外收起」说明文字（操作本就符合遥控器直觉）；空闲时卡片直接是「手柄 + ✕ + 按键区」，更紧凑。操作反馈（如「已发送：音量+」、错误提示）仍会短暂出现，约 2.4 秒后自动隐藏。
