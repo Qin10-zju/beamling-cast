@@ -1330,9 +1330,12 @@ public class ReceiverActivity extends Activity {
     /**
      * v0.11.5：音量+/-/静音直接调用 AudioManager 调整 STREAM_MUSIC（与实体键最终改的是同一系统音量），
      * 省掉「注入按键 → 厂商音量面板动画 → WAIT_FOR_FINISH 阻塞」约 200ms 的延迟；只在确认无变化时回退注入。
+     * v0.11.6：必须带 FLAG_SHOW_UI —— 与实体遥控器一样弹出系统音量条（v0.11.5 传 flags=0，音量变了但屏幕无反馈）；
+     * 已在最大/最小音量时也照常调用（系统仍显示音量条），与实体键观感一致。
      */
     private boolean directAudioKey(int code) {
         if (code != 24 && code != 25 && code != 164) return false;
+        final int showUi = android.media.AudioManager.FLAG_SHOW_UI;
         try {
             android.media.AudioManager am = (android.media.AudioManager) getSystemService(AUDIO_SERVICE);
             if (am == null) return false;
@@ -1340,27 +1343,27 @@ public class ReceiverActivity extends Activity {
             int before = am.getStreamVolume(stream);
             int max = am.getStreamMaxVolume(stream);
             if (code == 24) {
-                if (before >= max) return true; // 已在最大音量：直接成功（无需注入）
-                am.adjustStreamVolume(stream, android.media.AudioManager.ADJUST_RAISE, 0);
+                boolean atMax = before >= max;
+                am.adjustStreamVolume(stream, android.media.AudioManager.ADJUST_RAISE, showUi);
                 int after = am.getStreamVolume(stream);
                 if (after != before) {
                     Log.i(TAG, "remote audio direct VOL+ " + before + "->" + after);
                     return true;
                 }
-                return false;
+                return atMax; // 已在最大音量：音量不变，音量条已由 FLAG_SHOW_UI 弹出
             }
             if (code == 25) {
-                if (before <= 0) return true;
-                am.adjustStreamVolume(stream, android.media.AudioManager.ADJUST_LOWER, 0);
+                boolean atMin = before <= 0;
+                am.adjustStreamVolume(stream, android.media.AudioManager.ADJUST_LOWER, showUi);
                 int after = am.getStreamVolume(stream);
                 if (after != before) {
                     Log.i(TAG, "remote audio direct VOL- " + before + "->" + after);
                     return true;
                 }
-                return false;
+                return atMin; // 已在最小音量：音量不变，音量条已由 FLAG_SHOW_UI 弹出
             }
             boolean muteBefore = am.isStreamMute(stream);
-            am.adjustStreamVolume(stream, android.media.AudioManager.ADJUST_TOGGLE_MUTE, 0);
+            am.adjustStreamVolume(stream, android.media.AudioManager.ADJUST_TOGGLE_MUTE, showUi);
             boolean muteAfter = am.isStreamMute(stream);
             if (muteAfter != muteBefore) {
                 Log.i(TAG, "remote audio direct MUTE " + muteBefore + "->" + muteAfter);
@@ -1390,7 +1393,8 @@ public class ReceiverActivity extends Activity {
                 int dir = code == 24 ? android.media.AudioManager.ADJUST_RAISE
                         : code == 25 ? android.media.AudioManager.ADJUST_LOWER
                         : android.media.AudioManager.ADJUST_TOGGLE_MUTE;
-                am.adjustStreamVolume(android.media.AudioManager.STREAM_MUSIC, dir, 0);
+                am.adjustStreamVolume(android.media.AudioManager.STREAM_MUSIC, dir,
+                        android.media.AudioManager.FLAG_SHOW_UI);
                 return true;
             }
             if (code == 3) {

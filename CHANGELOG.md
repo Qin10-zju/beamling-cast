@@ -2,6 +2,12 @@
 
 All notable changes to Beamling are documented here.
 
+## v0.11.6 — 虚拟遥控音量键重新弹出系统音量条（2026-12-19）
+
+- **修复**：手机虚拟遥控的「音量+ / 音量− / 静音」能调整投影仪音量，但屏幕上看不到音量条（实体遥控器按音量键会弹出底部系统音量条）。根因是 v0.11.5 起接收端对键码 24/25/164 直接调用 `AudioManager.adjustStreamVolume(STREAM_MUSIC, …, 0)`，flags=0 只改音量流、不通知系统显示音量面板。现改为 `FLAG_SHOW_UI`（与实体键走同一条系统音量条），并保留「已在最大/最小音量时也照常调用以显示音量条」；无 root 辅助进程时的降级分支同样带 `FLAG_SHOW_UI`。
+- 版本：v0.11.6 / versionCode 34；协议帧不变。
+- 验证：投影仪覆盖 `/system/priv-app/Beamling/Beamling.apk` 并重启后 `/version` = 34/0.11.6；`/key?code=25` 音量 24→23 且截屏出现底部系统音量条（`dumpsys audio` 事件 `flags:0x1`）；`code=24` 在音量 100（最大）与 `code=25` 在音量 0（最小）时仍弹出音量条；`code=164` 静音切换正常；私有与公开仓 Android 构建均成功。
+
 ## v0.11.5 — 投屏中画质热切换 + 扫码/遥控/等待页全量审查落地（2026-12-19）
 
 - **投屏中直接切换画质（手机 + Windows 两端对齐）**：手机端 `SenderActivity` 投屏仪表盘新增「画质」三段控件（流畅/标准/超清），`switchCastQuality()` 调 `CastService.requestQuality()`；`CastService` 增加 `curQuality` / `pendingQuality` / `qualityParams()`，把原本「旋转才重建编码器」的主循环泛化为「旋转或画质变化都重建」——复用同一个 `VirtualDisplay`（`setSurface`/`resize`）、新建 `MediaCodec`、重发 `type 5` 重配置，录屏授权与投屏码全程不中断。Windows 端 `pc/cast.py` 新增 `--control-file`，每 0.3 s 读档位名；变化时重建 ffmpeg 命令、清空队列与 SPS/PPS，拿到新 csd 后发 `type 5`；`pc/cast_gui.py` 新增 `.beamling.mode` 控制文件与「画质 · 投屏中可切换」控件，运行态 `set_mode()` 只写控制文件，不结束会话；另补 `parse_bitrate()` 修正 `4M`/`14M` 导致 `__STAT__` 中 `bitrate=0` 的问题。
