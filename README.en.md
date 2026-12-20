@@ -75,13 +75,10 @@ The Android phone sender uses the same visual language: device discovery card, 4
 
 <p align="center"><sub>Your phone becomes the projector remote: a replica of the physical layout with power / source, round D-pad + OK, back / menu, volume, home / mute, F+ / F− manual focus, and a “Cast screen / Focus / Settings” row. Directions, volume and focus support press-and-hold repeat, and the card can be dragged wherever feels natural.</sub></p>
 
-<!-- TODO image docs/images/notif-card.png: real notification-shade card with the v0.13.8 icons (cropped to the card, status bar / clock / wallpaper removed).
-     Remove the opening/closing comment markers once the image exists; keep it commented until then so nothing broken gets pushed.
 <p align="center">
-  <img src="docs/images/notif-card.png" width="560" alt="Persistent notification card with Remote and Start casting buttons">
-  <br><sub>Persistent notification card: return to the app, open the remote or start casting while idle; Remote / Mute / Stop while casting</sub>
+  <img src="docs/images/notif-card.png" width="560" alt="Persistent notification card while casting: Remote, Mute and Stop casting buttons">
+  <br><sub>Persistent notification card while casting: Remote / Mute / Stop casting; the same card becomes Remote / Start casting while idle</sub>
 </p>
--->
 
 ## Features
 
