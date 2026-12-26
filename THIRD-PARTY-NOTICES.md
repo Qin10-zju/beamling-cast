@@ -1,5 +1,7 @@
 # Third-party notices
 
+Beamling itself is licensed under the GNU General Public License v3.0 (GPL-3.0-only; see `LICENSE`). The bundled third-party component below remains under its own license:
+
 Beamling bundles the following third-party component inside the Android APK:
 
 - **ZXing ("Zebra Crossing") core** — `android/libs/zxing-core-3.5.3.jar`

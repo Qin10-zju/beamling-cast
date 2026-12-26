@@ -28,7 +28,7 @@
 </p>
 
 <p align="center">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-blue.svg" alt="GPL-3.0"></a>
   <img src="https://img.shields.io/badge/Android-8.0%2B%20(API%2026)-3DDC84.svg" alt="Android 8+">
   <img src="https://img.shields.io/badge/Windows-10%2F11-0078D6.svg" alt="Windows 10/11">
   <img src="https://img.shields.io/badge/protocol-v3-orange.svg" alt="protocol v3">
@@ -311,4 +311,6 @@ docs/                    协议、架构、安全、路线图与图片
 
 ## 许可证
 
-[MIT](LICENSE) © 2026 Beamling Contributors
+[GPL-3.0-only](LICENSE) © 2026 Beamling Contributors
+
+自本次协议变更起，本仓库按 GNU General Public License v3.0（GPL-3.0-only，仅第 3 版）发布；此前已经发布的 MIT 版本仍适用其原有的 MIT 许可证。

@@ -28,7 +28,7 @@
 </p>
 
 <p align="center">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-blue.svg" alt="GPL-3.0"></a>
   <img src="https://img.shields.io/badge/Android-8.0%2B%20(API%2026)-3DDC84.svg" alt="Android 8+">
   <img src="https://img.shields.io/badge/Windows-10%2F11-0078D6.svg" alt="Windows 10/11">
   <img src="https://img.shields.io/badge/protocol-v3-orange.svg" alt="protocol v3">
@@ -310,7 +310,9 @@ Issues and PRs are welcome; please read [CONTRIBUTING.md](CONTRIBUTING.md) first
 
 ## License
 
-[MIT](LICENSE) © 2026 Beamling Contributors
+[GPL-3.0-only](LICENSE) © 2026 Beamling Contributors
+
+Effective with this license change, this repository is released under the GNU General Public License v3.0 (GPL-3.0-only). Previously published MIT releases remain under the MIT License.
 
 ---
 

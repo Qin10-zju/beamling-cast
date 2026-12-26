@@ -38,4 +38,4 @@ from the PC (`python pc/cast.py --ip <ip> --pin <pin>`) or from the phone app.
 
 - Keep changes focused; describe what you tested and on which devices/OS versions.
 - Update `CHANGELOG.md` under an "Unreleased" section when behaviour changes.
-- By contributing you agree your work is licensed under the MIT License.
+- By contributing you agree your work is licensed under the GNU General Public License v3.0 (GPL-3.0-only).

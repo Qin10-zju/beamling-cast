@@ -2,6 +2,10 @@
 
 All notable changes to Beamling are documented here.
 
+## Unreleased
+
+- **许可证变更（2026-12-27）**：项目许可证由 MIT 改为 GNU General Public License v3.0（GPL-3.0-only，见 `LICENSE`）；`README.md`、`README.en.md`、`CONTRIBUTING.md`、`THIRD-PARTY-NOTICES.md` 已同步。此前已经发布的 MIT 版本仍按 MIT 授权，新提交与新版本适用 GPL-3.0-only。内置 ZXing（Apache-2.0）保持原许可证，与 GPL-3.0 兼容。
+
 ## v0.13.0 — 发送端通知栏快捷卡片：未投屏也常驻，后台一键回应用 / 打开遥控器（2026-12-20）
 
 - **需求**：之前只有开始投屏后 `CastService` 的前台通知才会出现在通知栏；没在投屏时 App 切到后台就没有任何入口。希望未投屏、切到后台也能常驻一个卡片：点击直接回到应用，最好卡片上带「打开遥控器」按钮，一步回到应用并弹出遥控面板。
